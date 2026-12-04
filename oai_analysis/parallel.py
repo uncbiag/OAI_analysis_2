@@ -110,8 +110,11 @@ def run(project, pipeline, case_ids, rerun, run_id, workers, progress, log_write
                     ready.append(case_id)
                 else:
                     finished(case_id)
-            if at_gpu and not all(process.is_alive() for process in gpu_processes):
-                raise RuntimeError("A GPU process stopped unexpectedly (see the log). Run again to continue.")
+            stopped = [process.exitcode for process in gpu_processes if not process.is_alive()]
+            if at_gpu and stopped:
+                raise RuntimeError(f"A GPU process stopped unexpectedly with exit code {stopped[0]} (on Linux, -9: "
+                                   "killed, e.g. for lack of memory; -11: crashed). See the log; run again to "
+                                   "continue.")
     finally:
         pool.shutdown(cancel_futures=True)
         for _ in gpus:
