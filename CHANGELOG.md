@@ -51,10 +51,9 @@ previous version (`f198a2f`).
 - **Results come much faster**: about 1 minute per case instead of 4.5 on the same GPU (RTX 5060 Ti), mainly because
   the networks are loaded once for many cases and GPU memory is freed between them. Cases run in parallel: about
   30 s per case on that workstation, and all 47,857 OAI knee images in 4.2 days on a machine with 4 GPUs.
-- **Fewer crashes.** A failing case no longer stops the others. One case that used to stop the whole batch
-  (9135902, left knee, 0M) succeeded in both full runs. A knee scanned more than once at a visit
-  uses one of the series instead of failing. Tibial cartilage in one piece, or femoral cartilage missing in the
-  middle, no longer crashes the thickness step: such cases (almost no cartilage, or a partial scan) need review.
+- **Fewer crashes.** A failing case no longer stops the others. A knee scanned more than once at a visit uses one
+  of the series instead of failing. Tibial cartilage in one piece, or femoral cartilage missing in the middle, no
+  longer crashes the thickness step: such cases (almost no cartilage, or a partial scan) need review.
 
 ### Engineering changes
 
