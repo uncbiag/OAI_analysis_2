@@ -1,0 +1,26 @@
+# Publish to PyPI when a version tag (e.g. v3.0.0) is pushed. The version comes from the tag (hatch-vcs).
+# Uses PyPI's Trusted Publishing: no token is stored; PyPI trusts this workflow of this repository.
+name: publish
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  pypi:
+    if: github.repository == 'uncbiag/OAI_analysis_2'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/oai-analysis/
+    permissions:
+      id-token: write  # to prove to PyPI that this workflow is the trusted publisher
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the tags, for the version
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pipx run build
+      - uses: pypa/gh-action-pypi-publish@release/v1
