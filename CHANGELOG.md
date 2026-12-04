@@ -19,9 +19,20 @@ previous version (`f198a2f`).
   Values may also be a little noisier, as they are no longer smoothed. Do not mix results from before and after
   this change in one analysis. The old method is still available (`thickness_estimator: {back_mapping:
   transform}`), and with it, results match the previous version within the run-to-run noise.
-- **Nothing else changes in the results.** The image preparation, the cartilage segmentation and the surfaces in the
-  image are identical to the previous version. Registration to the atlas varies a little from run to run, as before:
-  maps of the same case differ by 0.035 mm on average between two runs.
+- **The intensity bias is corrected (N4) before segmentation.** The 8-channel knee coil of the 96-month visit
+  leaves a strong intensity bias, under which the segmentation lost up to two thirds of the cartilage. On all 47,857
+  OAI knee images, with N4:
+  - 96M visits scanned with that coil: Needs Review falls from 33.5% to 17.0%, and the spread of the thickness
+    change from baseline (SD) from 0.125 mm (femoral) and 0.140 mm (tibial) to 0.107 mm, as at 72M;
+  - the other visits: thickness maps change by less than 0.01 mm on average (correlation 0.98–0.99), about the
+    run-to-run noise;
+  - at 96M, femoral thinning from baseline now looks smaller (−0.04 mm) than at 72M (−0.06 mm). N4 may
+    overcorrect these scans a little: check 96M femoral changes before relying on them.
+
+  `preprocessor: {n4_shrink_factor: null}` turns it off.
+- **Nothing else changes in the results.** Without N4, the image preparation, the cartilage segmentation and the
+  surfaces in the image are identical to the previous version. Registration to the atlas varies a little from run to
+  run, as before: maps of the same case differ by 0.035 mm on average between two runs.
 - **Cases can be marked *Needs Review*.** Automatic checks now flag results that look unusual, with a note in plain
   English, e.g. "37.6% of the femoral cartilage is outside its largest piece". On the benchmark cases they flag all
   the cases a Dec 2024 manual review found problems in, and none of the clean ones. See the
@@ -29,13 +40,21 @@ previous version (`f198a2f`).
   threshold for cartilage outside its main pieces to 10%: at 5%, some knees were flagged at every visit for
   their normal anatomy. A project also compares each visit with the same knee's other visits: a finding the knee
   has at most visits, such as lost cartilage, no longer flags it, and a visit unlike the others is flagged. See
-  [comparing the visits of a knee](docs/projects.md#comparing-the-visits-of-a-knee).
+  [comparing the visits of a knee](docs/projects.md#comparing-the-visits-of-a-knee). The thresholds were then set
+  on a run over all 47,857 OAI knee images. On 457 of its cases graded visually from their pictures (by AI agents;
+  a sample weighted towards cases near the thresholds), 85% of the problems are flagged with 4.5% false alarms.
+  `needs_review.csv` lists the flagged cases, worst first. A real problem ranks above a good case 89% of the time.
+  With N4, 45,782 cases succeed, 2,064 (4.3%) need review, and 11 fail: 6 crashed in the thickness step (fixed
+  since), 3 have no cartilage found, and 2 are DICOM series whose slices cannot be put in order.
 - **Each case has pictures to look at**: the cartilage found on an MRI slice, and the thickness maps on a fixed
   0–5 mm colour scale.
 - **Results come much faster**: about 1 minute per case instead of 4.5 on the same GPU (RTX 5060 Ti), mainly because
-  the networks are loaded once for many cases and GPU memory is freed between them.
-- **One case that used to stop the whole batch** (9135902, left knee, 0M) now fails on its own, and the others
-  finish.
+  the networks are loaded once for many cases and GPU memory is freed between them. Cases run in parallel: about
+  30 s per case on that workstation, and all 47,857 OAI knee images in 4.2 days on a machine with 4 GPUs.
+- **Fewer crashes.** A failing case no longer stops the others. One case that used to stop the whole batch
+  (9135902, left knee, 0M) succeeded in both full runs. A knee scanned more than once at a visit
+  uses one of the series instead of failing. Tibial cartilage in one piece, or femoral cartilage missing in the
+  middle, no longer crashes the thickness step: such cases (almost no cartilage, or a partial scan) need review.
 
 ### Engineering changes
 
@@ -44,7 +63,8 @@ previous version (`f198a2f`).
   data download, with checksums, into a per-user cache (`OAI_ANALYSIS_DATA` overrides it) instead of the working
   directory. The atlas is part of the package. ITK (`itk`, `itk-cuberille`, `itk-parabolicmorphology`) is in
   the optional `itk` extra, `pip install "oai-analysis[itk]"`, so that a local build of ITK 6 can be used instead.
-  Works with ITK 5.4 and ITK 6.
+  Works with ITK 5.4.8 or newer, and ITK 6. Releases go to PyPI when a version tag is pushed
+  (`.github/workflows/publish.yml`, through PyPI's Trusted Publishing).
 - **Stages.** The pipeline is seven steps, each done by a replaceable stage class with its parameters as fields
   (`oai_analysis/stages/`). `OAPipeline` runs them in a fixed order and loads the networks once. See
   [the pipeline](docs/pipeline.md) and the [Python API](docs/api.md).
@@ -69,7 +89,12 @@ previous version (`f198a2f`).
   instead of 1050 MB: compressed NRRD images and HDF5 transforms instead of uncompressed NRRD and 300 MB text
   transforms. `retention` sets what each step keeps; by default, the input image, the atlas-mapped surfaces and the
   biomarkers: about 30 MB per case. The single-image command writes the same files as before.
-- **Sanity checks** on every default stage, with thresholds as stage parameters; thumbnails per case.
+- **Sanity checks** on every default stage, with thresholds as stage parameters; thumbnails per case. The built-in
+  stages record their measures in `provenance.json`, so a changed threshold rechecks the recorded measures instead
+  of redoing the steps (`tools/record_measures.py` adds the measures to older projects). `needs_review.csv` ranks the
+  flagged cases by how far past its limit their worst finding is.
+- **Preprocessing** corrects the intensity bias with N4 (`n4_shrink_factor`, default 4: the bias field is fitted to
+  the image shrunk 4 times along each axis), before windowing.
 - **Kept working:** `oai-analysis IMAGE OUT left|right` and `pipeline_cli.py` (what knee-sarg runs), and
   `analysis_pipeline()`, with the same output file names.
 - **Moved:** `mesh_processing`, `thickness_computation` and `cartilage_shape_processing` are now in
