@@ -31,7 +31,7 @@ python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_
 From PyPI:
 
 ```
-pip install "oai-analysis[itk]"
+pip install oai-analysis
 ```
 
 or from a clone, for development (adds pytest and the linters):
@@ -39,14 +39,11 @@ or from a clone, for development (adds pytest and the linters):
 ```
 git clone https://github.com/uncbiag/OAI_analysis_2
 cd OAI_analysis_2
-pip install -e ".[dev,itk]"
+pip install -e ".[dev]"
 ```
 
-The `itk` extra installs ITK from PyPI with the two modules the pipeline needs that ITK 5.x ships separately
-(`itk-cuberille`, `itk-parabolicmorphology`). To use your own build of ITK 6, which includes them, leave the extra
-out and make the build importable in the environment. Note that `icon_registration` requires `itk` itself, so pip
-installs the PyPI `itk` anyway unless it is already there; installing with `--no-deps` and then the other
-dependencies avoids that.
+This installs ITK from PyPI with the two modules the pipeline needs that ITK 5.x ships separately
+(`itk-cuberille`, `itk-parabolicmorphology`). To use your own build of ITK 6, which includes them, see below.
 
 ### Building ITK 6 yourself
 
@@ -74,8 +71,10 @@ cmake --build ITK-build --config Release
 
 The build writes `ITK-build/Wrapping/Generators/Python/WrapITK.pth`; copying it into the environment's
 `site-packages` makes the build importable (`python -c "import itk; print(itk.Version.GetITKVersion())"`). Then
-install this package without the `itk` extra, and `icon_registration` and `unigradicon` with `--no-deps`, so that pip
-does not install the PyPI `itk` over the build. The pipeline works with both ITK 5.4 and ITK 6.
+install this package, `icon_registration` and `unigradicon` with `--no-deps`, and their other dependencies (listed in
+`pyproject.toml`) by hand, so that pip does not install the PyPI `itk` over the build. Reinstall or update this
+package with `--no-deps` too, e.g. `pip install --no-deps -e .` in a clone. The pipeline works with both ITK 5.4 and
+ITK 6.
 
 ## 4. Data and network weights
 

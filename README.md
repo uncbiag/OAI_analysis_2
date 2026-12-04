@@ -17,10 +17,10 @@
 ## Installation
 
 ```console
-pip install "oai-analysis[itk]"
+pip install oai-analysis
 ```
 
-Leave out `[itk]` to use your own build of ITK (see [install](docs/install.md#3-the-package)).
+To use your own build of ITK 6, see [install](docs/install.md#building-itk-6-yourself).
 
 Python 3.11 or newer is required.
 
@@ -82,7 +82,7 @@ Contributions are appreciated and welcome.
 ```
 git clone https://github.com/uncbiag/OAI_analysis_2
 cd OAI_analysis_2
-pip install -e ".[dev,itk]"
+pip install -e ".[dev]"
 pytest
 ```
 

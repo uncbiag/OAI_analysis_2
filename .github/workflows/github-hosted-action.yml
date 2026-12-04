@@ -18,7 +18,7 @@ jobs:
     - name: Install dependencies
       run: |
         pip install torch --index-url https://download.pytorch.org/whl/cpu
-        pip install -e ".[dev,itk]"
+        pip install -e ".[dev]"
     - name: Cache network weights and test data
       uses: actions/cache@v6
       with:

@@ -61,9 +61,9 @@ previous version (`f198a2f`).
 - **Package.** Installable with `pip` from any directory; Python 3.11 or newer; Apache-2.0 license in
   `pyproject.toml` too; dependency ranges instead of exact pins; version from git tags. Network weights and test
   data download, with checksums, into a per-user cache (`OAI_ANALYSIS_DATA` overrides it) instead of the working
-  directory. The atlas is part of the package. ITK (`itk`, `itk-cuberille`, `itk-parabolicmorphology`) is in
-  the optional `itk` extra, `pip install "oai-analysis[itk]"`, so that a local build of ITK 6 can be used instead.
-  Works with ITK 5.4.8 or newer, and ITK 6. Releases go to PyPI when a version tag is pushed
+  directory. The atlas is part of the package. Works with ITK 5.4.8 or newer from PyPI (with `itk-cuberille` and
+  `itk-parabolicmorphology`), and with a local build of ITK 6 (see
+  [install](docs/install.md#building-itk-6-yourself)). Releases go to PyPI when a version tag is pushed
   (`.github/workflows/publish.yml`, through PyPI's Trusted Publishing).
 - **Stages.** The pipeline is seven steps, each done by a replaceable stage class with its parameters as fields
   (`oai_analysis/stages/`). `OAPipeline` runs them in a fixed order and loads the networks once. See

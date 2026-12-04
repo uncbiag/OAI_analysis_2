@@ -41,15 +41,13 @@ dependencies = [
   "scikit-learn>=1.9.1,<2",
   "pyyaml>=6,<7",
   "pyarrow>=17",
-]
-
-[project.optional-dependencies]
-# ITK from PyPI. Leave this extra out to use a local build of ITK 6, which includes the two modules.
-itk = [
+  # to use a local build of ITK 6, which includes the two modules, see docs/install.md
   "itk>=5.4.8",
   "itk-cuberille>=2.7.3",  # a separate package in ITK 5.x
   "itk-parabolicmorphology>=1.3.1",  # a separate package in ITK 5.x
 ]
+
+[project.optional-dependencies]
 dev = [
   "pytest",
   "coverage[toml]>=6.5",
