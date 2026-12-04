@@ -1,97 +1,354 @@
-import os
-import pathlib
-import sys
+"""
+OAPipeline wires the stages together in their fixed order. It holds no algorithm code.
 
-import icon_registration.itk_wrapper as itk_wrapper
+analysis_pipeline() is the original entry point, kept with the same signature and output files.
+"""
+import contextlib
+import functools
+import os
+import random
+import sys
+import time
+from dataclasses import dataclass, field
+
 import itk
 import numpy as np
-import vtk
-from unigradicon import get_unigradicon
-from vtk.util.numpy_support import numpy_to_vtk
+import torch
 
-import mesh_processing as mp
-from analysis_object import AnalysisObject
-from cartilage_shape_processing import thickness_3d_to_2d
-from thickness_computation import compute_thickness
+from oai_analysis import config, data, io
+from oai_analysis.atlas import DEFAULT_ATLAS_NAME, STRUCTURES, Atlas
+from oai_analysis.stages import (
+    AtlasMapper,
+    BiomarkerExtractor,
+    CaseArtifacts,
+    CaseInfo,
+    ClosestPointAtlasMapper,
+    CuberilleMeshGenerator,
+    MeshGenerator,
+    MeshResult,
+    MeshSplittingThickness,
+    OAIPreprocessor,
+    Preprocessor,
+    RegistrationResult,
+    Registerer,
+    Segmenter,
+    Stage,
+    ThicknessEstimator,
+    ThicknessMap2D,
+    UNetSegmenter,
+    UniGradICONRegisterer,
+)
 
-DATA_DIR = pathlib.Path(__file__).parent / "data"
+
+# the stages OAPipeline uses unless told otherwise
+DEFAULT_STAGES = {
+    "preprocessor": OAIPreprocessor,
+    "segmenter": UNetSegmenter,
+    "registerer": UniGradICONRegisterer,
+    "mesh_generator": CuberilleMeshGenerator,
+    "thickness_estimator": MeshSplittingThickness,
+    "atlas_mapper": ClosestPointAtlasMapper,
+}
+DEFAULT_BIOMARKER_EXTRACTORS = (ThicknessMap2D,)
 
 
+def default_device():
+    if torch.cuda.is_available():
+        return "cuda"
+    print("WARNING: CUDA NOT AVAILABLE, FALLING BACK TO CPU")
+    return "cpu"
 
-def transform_mesh(mesh, transform, filename_prefix, keep_intermediate_outputs):
+
+def seed_random_generators(seed: int):
+    """Seed Python's, numpy's and torch's random number generators."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)  # also seeds every GPU
+
+
+def use_deterministic_algorithms():
     """
-    Transform the input mesh using the provided transform.
-
-    :param mesh: input mesh
-    :param transform: The modelling transform to use (the inverse of image resampling transform)
-    :param filename_prefix: prefix (including path) for the intermediate file names
-    :return: transformed mesh
+    Make torch choose deterministic algorithms where it has them; it warns about the operations that have none.
+    Slower. It needs CUBLAS_WORKSPACE_CONFIG set before CUDA starts, so call it before loading any network.
     """
-    itk_mesh = mp.get_itk_mesh(mesh)
-    t_mesh = itk.transform_mesh_filter(itk_mesh, transform=transform)
-    # itk.meshwrite(t_mesh, filename_prefix + "_transformed.vtk", binary=True)  # does not work in 5.4 and earlier
-    itk.meshwrite(t_mesh, filename_prefix + "_transformed.vtk", compression=True)
-
-    transformed_mesh = mp.read_vtk_mesh(filename_prefix + "_transformed.vtk")
-    transformed_mesh.GetPointData().AddArray(mesh.GetPointData().GetArray(0))  # transfer thickness
-
-    if keep_intermediate_outputs:
-        mp.write_vtk_mesh(mesh, filename_prefix + "_original.vtk")
-    else:
-        os.remove(filename_prefix + "_transformed.vtk")
-
-    return transformed_mesh
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    torch.use_deterministic_algorithms(True, warn_only=True)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
 
 
-def preprocess(image, window_min_percentile=0.1, window_max_percentile=99.9, output_min=0.0, output_max=1.0):
-    image_array = itk.GetArrayViewFromImage(image)
-    win_min = float(np.percentile(image_array, window_min_percentile))
-    win_max = float(np.percentile(image_array, window_max_percentile))
-    result = itk.intensity_windowing_image_filter(image,
-                                                  window_minimum=win_min,
-                                                  window_maximum=win_max,
-                                                  output_minimum=output_min,
-                                                  output_maximum=output_max)
-    return result
-
-
-def into_canonical_orientation(image, flip_left_right):
+class OAPipeline:
     """
-    Reorient the given image into the canonical orientation.
+    Computes cartilage thickness for femur and tibia from knee MRI.
 
-    :param image: input image
-    :param flip_left_right: if True, flips the image left-right
-    :return: reoriented image
+    Every stage has a default; pass an instance to replace it. Models are loaded once, before the first case,
+    and reused for every following case.
     """
-    dicom_lps = itk.SpatialOrientationEnums.ValidCoordinateOrientations_ITK_COORDINATE_ORIENTATION_RAI
-    dicom_ras = itk.SpatialOrientationEnums.ValidCoordinateOrientations_ITK_COORDINATE_ORIENTATION_LPI
-    dicom_pir = itk.SpatialOrientationEnums.ValidCoordinateOrientations_ITK_COORDINATE_ORIENTATION_ASL
-    if flip_left_right:
-        image_dir = itk.array_from_matrix(image.GetDirection())
-        image_dir[0, :] *= -1  # flip left-right
-        image.SetDirection(itk.matrix_from_array(image_dir))
-    oriented_image = itk.orient_image_filter(
-        image,
-        use_image_direction=True,
-        # given_coordinate_orientation=dicom_lps,
-        # desired_coordinate_orientation=dicom_ras,
-        desired_coordinate_orientation=dicom_pir,  # atlas' orientation
-    )
-    return oriented_image
+
+    def __init__(self,
+                 preprocessor: Preprocessor | None = None,
+                 segmenter: Segmenter | None = None,
+                 registerer: Registerer | None = None,
+                 mesh_generator: MeshGenerator | None = None,
+                 thickness_estimator: ThicknessEstimator | None = None,
+                 atlas_mapper: AtlasMapper | None = None,
+                 biomarker_extractors: list[BiomarkerExtractor] | None = None,
+                 atlas: Atlas | None = None,
+                 device: str | None = None,
+                 seed: int = 0,
+                 deterministic: bool = False):
+        self.preprocessor = preprocessor or DEFAULT_STAGES["preprocessor"]()
+        self.segmenter = segmenter or DEFAULT_STAGES["segmenter"]()
+        self.registerer = registerer or DEFAULT_STAGES["registerer"]()
+        self.mesh_generator = mesh_generator or DEFAULT_STAGES["mesh_generator"]()
+        self.thickness_estimator = thickness_estimator or DEFAULT_STAGES["thickness_estimator"]()
+        self.atlas_mapper = atlas_mapper or DEFAULT_STAGES["atlas_mapper"]()
+        self.biomarker_extractors = (biomarker_extractors if biomarker_extractors is not None
+                                     else [cls() for cls in DEFAULT_BIOMARKER_EXTRACTORS])
+        self._atlas = atlas
+        self.device = device
+        self.seed = seed  # each step starts from it, so a resumed case draws the same random numbers
+        self.deterministic = deterministic
+        self._is_set_up = False
+
+    @classmethod
+    def from_config(cls, source, atlas: Atlas | None = None) -> "OAPipeline":
+        """Create a pipeline from a config: a dict, or the path of a YAML file. See config.py for the format."""
+        cfg = config.load(source)
+        config.check_keys(cfg)
+        section = cfg.get("pipeline") or {}
+        stages = {kind: config.stage_from_dict(kind, section.get(kind), DEFAULT_STAGES[kind])
+                  for kind in config.SINGLE_STAGES}
+        if config.BIOMARKER_EXTRACTORS in section:
+            stages[config.BIOMARKER_EXTRACTORS] = [config.stage_from_dict("biomarker_extractor", entry)
+                                                   for entry in section[config.BIOMARKER_EXTRACTORS] or []]
+        device = cfg.get("device", "auto")
+        return cls(**stages, atlas=atlas, device=None if device == "auto" else device, seed=cfg.get("seed", 0),
+                   deterministic=cfg.get("deterministic", False))
+
+    def config(self) -> dict:
+        """The full config of this pipeline; from_config() of it creates an identical pipeline."""
+        return {
+            "pipeline": {
+                **{kind: config.stage_to_dict(getattr(self, kind)) for kind in config.SINGLE_STAGES},
+                config.BIOMARKER_EXTRACTORS: [config.stage_to_dict(e) for e in self.biomarker_extractors],
+            },
+            "device": self.device or "auto",
+            "seed": self.seed,
+            "deterministic": self.deterministic,
+        }
+
+    @property
+    def atlas_name(self) -> str:
+        """The name of the atlas, without loading it."""
+        return self._atlas.name if self._atlas is not None else DEFAULT_ATLAS_NAME
+
+    @property
+    def atlas(self) -> Atlas:
+        if self._atlas is None:  # loaded on first use, so that creating a pipeline is cheap
+            self._atlas = Atlas.default()
+        return self._atlas
+
+    @property
+    def stages(self):
+        """All stages, in the order they run."""
+        return [step.stage for step in self.steps()]
+
+    def steps(self) -> list["Step"]:
+        """The steps of a case, in the order they run: one per stage, and one per biomarker extractor."""
+        steps = [Step(name, getattr(self, attribute), inputs, f"{i:02d}_{name}", description)
+                 for i, (name, (attribute, inputs, description)) in enumerate(STEPS.items(), start=1)]
+        biomarkers_folder = f"{len(STEPS) + 1:02d}_biomarkers"
+        steps += [Step(f"biomarkers/{e.name}", e, tuple(e.requires), f"{biomarkers_folder}/{e.name}",
+                       f'biomarker "{e.name}"') for e in self.biomarker_extractors]
+        return steps
+
+    def setup(self, stages=None):
+        """
+        Load models. run_case() calls this when needed, so calling it directly is optional. stages (default: all)
+        limits it to those, e.g. in a process that runs only some of the steps.
+        """
+        if self._is_set_up:
+            return
+        self.device = self.device or default_device()
+        if self.deterministic:
+            use_deterministic_algorithms()
+        for stage in self.stages if stages is None else stages:
+            stage.setup(self.device)
+        self._is_set_up = True
+
+    def run_case(self, case: CaseInfo, output_dir=None, keep_intermediate_outputs=True) -> CaseArtifacts:
+        """
+        Process one case and return everything it produced.
+
+        If output_dir is given, the biomarker outputs are written to it, along with the intermediate outputs
+        if keep_intermediate_outputs is set. Files are written as soon as each stage finishes.
+        """
+        self.setup()
+        writer = _FlatLayoutWriter(output_dir, keep_intermediate_outputs)
+        result = CaseArtifacts(case=case, atlas=self.atlas)
+        for step in self.steps():
+            with _timed(result, step.name):
+                writer.write(step, self.run_step(step, result))
+            if step.name in GPU_STEPS:
+                release_gpu_memory()
+        return result
+
+    def run_step(self, step: "Step", result: CaseArtifacts) -> "StepOutputs":
+        """Run one step, reading its inputs from result and storing its outputs in it."""
+        seed_random_generators(self.seed)
+        case = result.case
+        match step.name:
+            case "preprocess":
+                result.input_image = itk.imread(case.input)  # in its own pixel type: a project may save it
+                description = io.series_description(case.input, result.input_image)
+                if description is not None:
+                    print(f"Laterality: {case.laterality}, Series description: {description}")
+                image = itk.cast_image_filter(result.input_image,
+                                              ttype=(type(result.input_image), itk.Image[itk.F, 3]))
+                result.image = self.preprocessor.run(image, case)
+                return StepOutputs({"image": result.image})
+            case "segment":
+                print("Segmenting the cartilage")
+                result.probability = self.segmenter.run(result.image, case)
+                return StepOutputs({f"{s}_prob": result.probability[s] for s in STRUCTURES})
+            case "register":
+                print("Registering the input image to the atlas")
+                result.registration = self.registerer.run(result.image, self.atlas.image)
+                return StepOutputs({"phi_AB": result.registration.phi_AB, "phi_BA": result.registration.phi_BA})
+            case "mesh":
+                print("Converting segmentation probability images to meshes")
+                for s in STRUCTURES:
+                    result.mesh[s] = self.mesh_generator.run(result.probability[s])
+                return StepOutputs({f"{s}_mesh": result.mesh[s] for s in STRUCTURES})
+            case "thickness":
+                print(f"Computing the thickness with {self.thickness_estimator.name}")
+                for s in STRUCTURES:
+                    result.thickness[s] = self.thickness_estimator.run(
+                        result.mesh[s], result.probability[s], result.registration, self.atlas, s)
+                return _mesh_results("thickness", result.thickness)
+            case "atlas_map":
+                print("Mapping thickness from patient meshes to the atlas")
+                for s in STRUCTURES:
+                    result.atlas_mapped[s] = self.atlas_mapper.run(
+                        result.thickness[s].mesh, result.registration, self.atlas, s)
+                return _mesh_results("atlas", result.atlas_mapped)
+            case _:
+                print(f"Computing the biomarker {step.stage.name}")
+                outputs = step.stage.run(result)
+                result.biomarkers.update(outputs)
+                return StepOutputs(outputs)
+
+    def load_step(self, step: "Step", result: CaseArtifacts, files: dict):
+        """Store the outputs of an earlier run of a step in result: the reverse of run_step(), from files by name."""
+        values = {name: io.read(path) for name, path in files.items()}
+        match step.name:
+            case "preprocess":
+                result.image = values["image"]
+            case "segment":
+                result.probability = {s: values[f"{s}_prob"] for s in STRUCTURES}
+            case "register":
+                result.registration = RegistrationResult(values["phi_AB"], values["phi_BA"])
+            case "mesh":
+                result.mesh = {s: values[f"{s}_mesh"] for s in STRUCTURES}
+            case "thickness":
+                result.thickness = {s: MeshResult(values[f"{s}_thickness"]) for s in STRUCTURES}
+            case "atlas_map":
+                result.atlas_mapped = {s: MeshResult(values[f"{s}_atlas"]) for s in STRUCTURES}
+            case _:
+                result.biomarkers.update(values)
 
 
-def sample_distance_from_image(thickness_image, mesh):
-    num_points = mesh.GetNumberOfPoints()
-    thickness = np.zeros(num_points, dtype=np.float32)
-    for i in range(num_points):
-        point = mesh.GetPoint(i)
-        image_index = thickness_image.TransformPhysicalPointToIndex(point)
-        thickness[i] = thickness_image.GetPixel(image_index)
+# step name: (OAPipeline attribute holding its stage, the steps whose outputs it reads, plain-English description)
+STEPS = {
+    "preprocess": ("preprocessor", (), "preprocessing"),
+    "segment": ("segmenter", ("preprocess",), "segmentation"),
+    "register": ("registerer", ("preprocess",), "registration"),
+    "mesh": ("mesh_generator", ("segment",), "mesh generation"),
+    "thickness": ("thickness_estimator", ("mesh", "segment", "register"), "thickness measurement"),
+    "atlas_map": ("atlas_mapper", ("thickness", "register"), "mapping to the atlas"),
+}
+# the steps that use a neural network; a project runs them in one process per GPU, which loads the networks once
+GPU_STEPS = ("segment", "register")
 
-    vtk_array = numpy_to_vtk(thickness, deep=True, array_type=vtk.VTK_FLOAT)
-    vtk_array.SetName("vertex_thickness")
-    mesh.GetPointData().AddArray(vtk_array)
-    return mesh
+
+@dataclass(frozen=True)
+class Step:
+    """One step of a case: a stage applied to every structure, or one biomarker extractor."""
+    name: str  # e.g. "segment" or "biomarkers/thickness_map_2d"
+    stage: Stage
+    inputs: tuple[str, ...]  # the steps whose outputs it reads
+    folder: str  # where a project keeps its outputs, relative to the case folder
+    description: str  # plain English, for statuses and summaries
+
+
+@dataclass
+class StepOutputs:
+    outputs: dict[str, object]  # by name, e.g. "FC_prob"; later steps read these. Biomarker names are file names.
+    intermediates: dict[str, object] = field(default_factory=dict)  # other outputs worth looking at
+
+
+def release_gpu_memory():
+    """
+    Give the GPU memory PyTorch keeps cached back after a network ran. Otherwise segmentation and registration
+    together reserve more than a 16 GB GPU has, and Windows makes up the difference with much slower system memory:
+    registration took 180 s instead of 17 s.
+    """
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
+def _mesh_results(name, results):
+    """The outputs of a step that produces a MeshResult per structure, e.g. FC_thickness and FC_inner."""
+    return StepOutputs({f"{s}_{name}": r.mesh for s, r in results.items()},
+                       {f"{s}_{key}": value for s, r in results.items() for key, value in r.intermediates.items()})
+
+
+@contextlib.contextmanager
+def _timed(result, stage):
+    start = time.perf_counter()
+    yield
+    result.seconds[stage] = time.perf_counter() - start
+
+
+class _FlatLayoutWriter:
+    """Writes outputs into one directory, with the file names analysis_pipeline() has always used."""
+
+    NAMES = {
+        "image": "in_image.nrrd", "phi_AB": "resampling.tfm", "phi_BA": "modelling.tfm",
+        **{f"{s}_{name}": f"{s}_{file_name}" for s in STRUCTURES for name, file_name in (
+            ("prob", "prob.nrrd"), ("mesh", "mesh_patient.vtk"), ("thickness", "outer.vtk"),
+            ("atlas", "mapped_mesh.vtk"))},
+    }
+
+    def __init__(self, output_dir, keep_intermediate_outputs):
+        self.output_dir = output_dir
+        self.keep_intermediate_outputs = keep_intermediate_outputs
+        if output_dir is not None:
+            os.makedirs(output_dir, exist_ok=True)
+
+    def write(self, step, outputs):
+        if step.stage.kind == "biomarker_extractor":  # the final results, always written
+            for filename, value in outputs.outputs.items():
+                self._write(filename, value)
+            return
+        if not self.keep_intermediate_outputs:
+            return
+        for name, value in outputs.outputs.items():
+            self._write(self.NAMES[name], value)
+        for name, value in outputs.intermediates.items():
+            # stage intermediates such as thickness images are compressed, as they always have been
+            self._write(f"{name}{io.default_extension(value)}", value, compression=True)
+
+    def _write(self, filename, value, compression=False):
+        if self.output_dir is not None:
+            io.write(value, os.path.join(self.output_dir, filename), compression=compression)
+
+
+@functools.cache
+def default_pipeline():
+    """The pipeline with all default stages, created once per process."""
+    return OAPipeline()
 
 
 def analysis_pipeline(input_path, output_path, laterality, keep_intermediate_outputs):
@@ -100,110 +357,10 @@ def analysis_pipeline(input_path, output_path, laterality, keep_intermediate_out
 
     :param input_path: path to the input image file, or path to input directory containing DICOM image series.
     :param output_path: path to the desired directory for outputs.
+    :param laterality: "left" or "right"
+    :param keep_intermediate_outputs: also write images, transforms and meshes from intermediate steps
     """
-    in_image = itk.imread(input_path, pixel_type=itk.F)
-    if pathlib.Path(input_path).is_dir():  # DICOM series
-        namesGenerator = itk.GDCMSeriesFileNames.New()
-        namesGenerator.SetUseSeriesDetails(True)
-        namesGenerator.SetDirectory(input_path)
-        first_slice = itk.imread(namesGenerator.GetInputFileNames()[0])
-        metadata = first_slice.GetMetaDataDictionary()
-    else:
-        metadata = in_image.GetMetaDataDictionary()
-    if metadata.HasKey("0008|103e"):
-        print(f"Laterality: {laterality}, Series description: {metadata['0008|103e']}")
-
-    in_image = into_canonical_orientation(in_image, laterality == "right")  # simplifies mesh processing
-    in_image = preprocess(in_image)
-    os.makedirs(output_path, exist_ok=True)  # also holds intermediate results
-    if keep_intermediate_outputs:
-        itk.imwrite(in_image, os.path.join(output_path, "in_image.nrrd"))
-
-    print("Segmenting the cartilage")
-    obj = AnalysisObject()
-    FC_prob, TC_prob = obj.segment(in_image)
-    if keep_intermediate_outputs:
-        itk.imwrite(FC_prob, os.path.join(output_path, "FC_prob.nrrd"))
-        itk.imwrite(TC_prob, os.path.join(output_path, "TC_prob.nrrd"))
-
-    atlas_filename = DATA_DIR / "atlases/atlas_60_LEFT_baseline_NMI/atlas_image.nii.gz"
-    atlas_image = itk.imread(atlas_filename, itk.F)
-
-    inner_mesh_fc_atlas = mp.read_vtk_mesh(
-        DATA_DIR / "atlases/atlas_60_LEFT_baseline_NMI/atlas_FC_inner_mesh_LPS.ply")
-    inner_mesh_tc_atlas = mp.read_vtk_mesh(
-        DATA_DIR / "atlases/atlas_60_LEFT_baseline_NMI/atlas_TC_inner_mesh_LPS.ply")
-
-    print("Registering the input image to the atlas")
-    model = get_unigradicon()
-    in_image_D = in_image.astype(itk.D)
-    atlas_image_D = atlas_image.astype(itk.D)
-    phi_AB, phi_BA = itk_wrapper.register_pair(model, in_image_D, atlas_image_D, finetune_steps=2)
-    if keep_intermediate_outputs:
-        print("Saving registration results")
-        itk.transformwrite(phi_AB, os.path.join(output_path, "resampling.tfm"))
-        itk.transformwrite(phi_BA, os.path.join(output_path, "modelling.tfm"))
-
-    print("Converting segmentation probability images to meshes")
-    # Get mesh from itk image
-    fc_mesh_itk = mp.get_mesh_from_probability_map(FC_prob)
-    tc_mesh_itk = mp.get_mesh_from_probability_map(TC_prob)
-    fc_mesh = mp.itk_mesh_to_vtk_mesh(fc_mesh_itk)
-    tc_mesh = mp.itk_mesh_to_vtk_mesh(tc_mesh_itk)
-    if keep_intermediate_outputs:
-        mp.write_vtk_mesh(fc_mesh, output_path + "/FC_mesh_patient.vtk")
-        mp.write_vtk_mesh(tc_mesh, output_path + "/TC_mesh_patient.vtk")
-
-    thickness_via_mesh_splitting = True
-    if thickness_via_mesh_splitting:
-        print("Computing the thickness map via mesh splitting into inner and outer")
-        # Transform to atlas space for splitting
-        fc_mesh_atlas = transform_mesh(fc_mesh, phi_BA, output_path + "/FC_mesh", False)
-        tc_mesh_atlas = transform_mesh(tc_mesh, phi_BA, output_path + "/TC_mesh", False)
-        fc_inner_atlas, fc_outer_atlas = mp.get_split_mesh(fc_mesh_atlas, inner_mesh_fc_atlas, mesh_type='FC')
-        tc_inner_atlas, tc_outer_atlas = mp.get_split_mesh(tc_mesh_atlas, inner_mesh_tc_atlas, mesh_type='TC')
-
-        # Transform back to patient space for distance measuring
-        fc_inner_patient = transform_mesh(fc_inner_atlas, phi_AB, output_path + "/FC_mesh", False)
-        fc_outer_patient = transform_mesh(fc_outer_atlas, phi_AB, output_path + "/FC_mesh", False)
-        tc_inner_patient = transform_mesh(tc_inner_atlas, phi_AB, output_path + "/TC_mesh", False)
-        tc_outer_patient = transform_mesh(tc_outer_atlas, phi_AB, output_path + "/TC_mesh", False)
-        fc_inner, fc_mesh = mp.get_distance(fc_inner_patient, fc_outer_patient)
-        tc_inner, tc_mesh = mp.get_distance(tc_inner_patient, tc_outer_patient)
-        if keep_intermediate_outputs:
-            mp.write_vtk_mesh(fc_inner, output_path + "/FC_inner.vtk")
-            mp.write_vtk_mesh(tc_inner, output_path + "/TC_inner.vtk")
-    else:
-        print("Computing the thickness map via distance transformation from mask edges")
-        fc_thickness_image, fc_distance, fc_mask = compute_thickness(FC_prob)
-        tc_thickness_image, tc_distance, tc_mask = compute_thickness(TC_prob)
-        fc_mesh = sample_distance_from_image(fc_thickness_image, fc_mesh)
-        tc_mesh = sample_distance_from_image(tc_thickness_image, tc_mesh)
-        if keep_intermediate_outputs:
-            itk.imwrite(fc_thickness_image, os.path.join(output_path, "FC_thickness_image.nrrd"), compression=True)
-            itk.imwrite(tc_thickness_image, os.path.join(output_path, "TC_thickness_image.nrrd"), compression=True)
-
-    if keep_intermediate_outputs:
-        mp.write_vtk_mesh(fc_mesh, output_path + "/FC_outer.vtk")
-        mp.write_vtk_mesh(tc_mesh, output_path + "/TC_outer.vtk")
-
-    print("Transforming meshes into atlas space")
-    fc_mesh_atlas = transform_mesh(fc_mesh, phi_BA, output_path + "/FC_mesh", False)
-    tc_mesh_atlas = transform_mesh(tc_mesh, phi_BA, output_path + "/TC_mesh", False)
-    if keep_intermediate_outputs:
-        mp.write_vtk_mesh(fc_mesh_atlas, output_path + "/FC_mesh_atlas.vtk")
-        mp.write_vtk_mesh(tc_mesh_atlas, output_path + "/TC_mesh_atlas.vtk")
-
-    print("Mapping thickness from patient meshes to the atlas")
-    mapped_mesh_fc = mp.map_attributes(fc_mesh_atlas, inner_mesh_fc_atlas)
-    mapped_mesh_tc = mp.map_attributes(tc_mesh_atlas, inner_mesh_tc_atlas)
-    if keep_intermediate_outputs:
-        mp.write_vtk_mesh(mapped_mesh_fc, output_path + "/FC_mapped_mesh.vtk")
-        mp.write_vtk_mesh(mapped_mesh_tc, output_path + "/TC_mapped_mesh.vtk")
-
-    print("Projecting thickness to 2D")
-    thickness_3d_to_2d(mapped_mesh_fc, mesh_type='FC', output_filename=output_path + '/FC_thickness')
-    thickness_3d_to_2d(mapped_mesh_tc, mesh_type='TC', output_filename=output_path + '/TC_thickness')
+    default_pipeline().run_case(CaseInfo(input_path, laterality), output_path, keep_intermediate_outputs)
 
 
 if __name__ == "__main__":
@@ -237,7 +394,7 @@ if __name__ == "__main__":
         }
     else:  # only run on the test case bundled with the code
         test_cases = {
-            f"{DATA_DIR}/test_data/colab_case/image_preprocessed.nii.gz": {
+            f"{data.test_data_dir()}/colab_case/image_preprocessed.nii.gz": {
                 "laterality": "left", "name": "test_case"},
         }
 

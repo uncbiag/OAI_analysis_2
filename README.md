@@ -8,6 +8,7 @@
 
 - [Installation](#installation)
 - [Introduction](#introduction)
+- [Documentation](#documentation)
 - [Development](#development)
 - [Citation](#citation)
 - [Acknowledgements](#acknowledgements)
@@ -18,6 +19,10 @@
 ```console
 pip install oai-analysis
 ```
+
+To use your own build of ITK 6, see [install](docs/install.md#building-itk-6-yourself).
+
+Python 3.11 or newer is required.
 
 ## Introduction
 
@@ -35,22 +40,17 @@ broader community are, of course, not only welcome but encouraged.
 4. **2D thickness mapping**: Mapping of the thickness maps to a common 2D atlas space which provides full spatial correspondence. This is achieved via unrolling (based on a cylindrical coordinate system) for the femoral cartilage and a planar projection for the tibial cartilage.
 5. **Statistical analysis**: [Longitudinal statistical analysis approaches are planned]
 
-### Pipeline steps:
-1. Read image
- a. Read
- b. Put into canonical orientation
- c. Intensity preprocess (rescale to 0-1)
-2. Segment cartilage using deep learning  
-3. Register patient image to atlas image.  
-4. Transform patient mesh into atlas space using registration transform  
-5. Split the mesh into inner and outer surfaces in atlas space
-  a. Island filtering (keep largest + islands close to atlas mesh)
-  b. Mesh smoothing
-  c. Clustering into inner and outer surface
-6. Transform the inner and outer meshes back to patient space  
-7. Measuring the thickness by computing distances between inner and outer surfaces
-8. Transfer thicknesses from patient mesh to atlas mesh by iterating over atlas vertices and finding the closest patient vertex
-9. Project atlas mesh to 2D using precomputed mapping
+### Pipeline steps
+1. Preprocess: mirror right knees, orient the image like the atlas, scale the intensities to 0–1
+2. Segment the femoral and tibial cartilage with a 3D U-Net
+3. Register the image to the atlas image with uniGradICON
+4. Build each cartilage's surface
+5. Measure thickness: split the surface into inner and outer halves in atlas space, then measure the distance
+   between them on the original surface
+6. Carry the thickness onto the atlas surface (closest point)
+7. Unroll it into 2D thickness maps
+
+[docs/pipeline.md](docs/pipeline.md) describes each step and its outputs.
 
 ![OAI analysis workflow](doc_imgs/OAI_workflow.png)
 
@@ -68,6 +68,13 @@ We are currently working on the following features which should be available in 
 2. **Workflow management**: Whereas *OAI Analysis* used custom code to avoid recomputing results, we are switching to [Dagster](https://dagster.io/) to manage data dependencies in *OAI Analysis 2*. Current progress is [here](https://github.com/PaulHax/knee-sarg).
 3. **Distribution of analysis results**: As we are planning on not only distributing code, but also analysis results (such as segmentations, meshes, thickness maps) we are planning on supporting data access via the [Interplanetary File System (IPFS)](https://ipfs.io/).
 
+## Documentation
+
+The [documentation](docs/README.md) is in `docs/`: [install](docs/install.md), [quick start](docs/quickstart.md),
+[the pipeline](docs/pipeline.md), [projects](docs/projects.md), the [config reference](docs/config.md),
+[writing a plugin](docs/plugins.md), the [Python API](docs/api.md), a [handoff guide](docs/handoff.md) and a
+[reviewer guide](docs/reviewer_guide.md). Changes between versions are in [CHANGELOG.md](CHANGELOG.md).
+
 ## Development
 
 Contributions are appreciated and welcome.
@@ -75,10 +82,91 @@ Contributions are appreciated and welcome.
 ```
 git clone https://github.com/uncbiag/OAI_analysis_2
 cd OAI_analysis_2
-pip install -e .
-pip install pytest
+pip install -e ".[dev]"
 pytest
 ```
+
+Python 3.11 or newer is required. For GPU processing, install the CUDA build of PyTorch first,
+following https://pytorch.org/get-started/locally/.
+With your own build of ITK, leave out `itk` from the extras.
+
+`pytest` needs no GPU: the tests that do (`test/test_second_implementations.py`) are skipped without CUDA, and
+`test/test_smoke.py` runs the whole pipeline on the bundled case with precomputed probability maps.
+`tools/run_baseline.py` runs the regression benchmark cases and compares them with a reference run.
+
+Network weights and test data are downloaded on first use into a per-user cache directory
+(on Windows `%LOCALAPPDATA%\oai-analysis\oai-analysis\Cache`, on Linux `~/.cache/oai-analysis`).
+Set the `OAI_ANALYSIS_DATA` environment variable to use a different directory.
+
+To process one knee image (a file, or a directory with a DICOM series):
+```
+oai-analysis IMAGE OUTPUT_DIR left
+```
+
+From Python, `OAPipeline` loads the models once and can process many cases. Any stage can be replaced
+by passing an instance (see `oai_analysis/stages/`):
+```python
+from oai_analysis import OAPipeline, CaseInfo
+
+pipeline = OAPipeline()
+result = pipeline.run_case(CaseInfo("IMAGE", "left"), "OUTPUT_DIR")
+fc_thickness_map = result.biomarkers["FC_thickness.npy"]
+```
+
+Stages and their parameters can also be chosen in a YAML config file. Only the settings that differ
+from the defaults are needed; `oai-analysis config dump` prints the full config with every default.
+```yaml
+pipeline:
+  registerer: {finetune_steps: 5}
+  thickness_estimator: {name: distance_transform}
+```
+```
+oai-analysis IMAGE OUTPUT_DIR left --config my_config.yaml
+```
+or `OAPipeline.from_config("my_config.yaml")` in Python.
+
+The stages that come with oai-analysis, by the name a config uses (defaults first):
+
+| Stage | Implementations |
+|---|---|
+| `segmenter` | `unet3d_oai`; `precomputed`: probability maps from files, e.g. `{path: "D:/old_run/{case_id}/{structure}_prob.nrrd"}` |
+| `registerer` | `unigradicon`; `gradicon_knee`: GradICON trained on OAI knees, the registration used before uniGradICON |
+| `mesh_generator` | `cuberille`; `marching_cubes` |
+| `thickness_estimator` | `mesh_splitting`; `distance_transform`: from a distance map of the segmentation |
+
+Other packages can add stages that a config can then name: decorate the stage class with
+`@oai_analysis.registry.register`, and declare the module in an entry point:
+```toml
+[project.entry-points."oai_analysis.plugins"]
+my_stages = "my_package.stages"
+```
+
+For many cases, use a project: a folder holding the cases, the config, and every output with its provenance.
+`run` skips what is already up to date, so it resumes an interrupted run, retries failed cases, and after a
+config change redoes only the steps that change affects. A case whose step fails is marked Failed and the run
+moves on. Cases run in parallel: one process per GPU segments and registers them, while worker processes
+preprocess and finish them on the CPUs, so a run uses the GPUs and CPUs it is given, e.g. by SLURM. On a
+workstation with one 16 GB GPU and 24 CPU threads, a case takes 31 s instead of 70 s.
+```
+oai-analysis init M:/OAI_projects/pilot --data-root O:/OAI --manifest study_uid_to_vol_path.csv --patients 9016304,9021791
+oai-analysis run M:/OAI_projects/pilot
+oai-analysis status M:/OAI_projects/pilot
+oai-analysis run M:/OAI_projects/pilot --failed                 # only the cases that failed
+oai-analysis run M:/OAI_projects/pilot --cases 9016304_00M_LEFT --from mesh
+oai-analysis run M:/OAI_projects/pilot --workers 4                # CPU worker processes (default: auto)
+oai-analysis status M:/OAI_projects/pilot --needs-review --csv flagged.csv
+```
+Settings are in `project.yaml` (the pipeline config, plus `workers`, `retention` per step and
+the storage formats), and the cases are in `cases.csv`, which can be edited. Each run writes a full log and a plain-English
+summary to `logs/`, and a one-row-per-case table to `index.parquet`.
+
+After each step, sanity checks look at its outputs, e.g. whether the segmentation is in pieces or the cartilage has
+no thickness on much of its surface. A case they flag is marked **Needs Review**, with a plain-English note;
+a case whose outputs are unusable (e.g. no cartilage found) is marked Failed. Every measured value is kept in the
+step's `provenance.json`. The thresholds are parameters of the stages in `project.yaml` (e.g.
+`segmenter: {max_outside_main_pieces: 0.1}`); changing one rechecks the outputs without redoing anything. Each
+case also gets small pictures in its `thumbnails/` folder: the segmentation over the image, and the 2D thickness
+maps.
 
 To view the demo notebooks:
 ```

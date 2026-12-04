@@ -5,7 +5,7 @@ mesh splitting, mesh thickness computation, mesh attributes mapping to atlas mes
 connected component analysis of mesh.
 
 Sample usage for thickness computation
-    import mesh_processing as mp
+    from oai_analysis.algorithms import mesh_processing as mp
     distance_inner, distance_outer = mp.get_thickness_mesh(itk_image, mesh_type=='FC')
 
 Sample usage for mapping attributes/data to atlas mesh (target mesh)
@@ -91,16 +91,8 @@ def get_itk_mesh(vtk_mesh):
     points = vtk_mesh.GetPoints().GetData()
     points_numpy = np.array(points).flatten().astype("float32")
 
-    polys = vtk_mesh.GetPolys().GetData()
-    polys_numpy = np.array(polys).flatten()
-
-    # Triangle Mesh
-    vtk_cells_count = vtk_mesh.GetNumberOfPolys()
-    polys_numpy = np.reshape(polys_numpy, [vtk_cells_count, Dimension + 1])
-
-    # Extracting only the points by removing first column that denotes the VTK cell type
-    polys_numpy = polys_numpy[:, 1:]
-    polys_numpy = polys_numpy.flatten().astype(np.uint64)
+    # the point ids of the triangles, one after another
+    polys_numpy = ns.vtk_to_numpy(vtk_mesh.GetPolys().GetConnectivityArray()).astype(np.uint64)
 
     # Get point data from VTK mesh to insert in ITK Mesh
     point_data_numpy = np.array(
@@ -230,6 +222,16 @@ def get_vtk_sub_mesh(input_mesh, inner_face_list):
 
 # For splitting the Tibial cartilage
 def split_tibial_cartilage_surface(mesh, mesh_normals, mesh_centroids):
+    inner_face_list, outer_face_list = tibial_face_lists(mesh_normals, mesh_centroids)
+
+    inner_mesh = get_vtk_sub_mesh(mesh, inner_face_list)
+    outer_mesh = get_vtk_sub_mesh(mesh, outer_face_list)
+
+    return inner_mesh, outer_mesh, inner_face_list, outer_face_list
+
+
+# Classify the faces of the Tibial cartilage into inner (bone side) and outer
+def tibial_face_lists(mesh_normals, mesh_centroids):
     mesh_centroids_normalized = (mesh_centroids - np.mean(mesh_centroids, axis=0)) / (
         np.max(mesh_centroids, axis=0) - np.min(mesh_centroids, axis=0)
     )
@@ -251,11 +253,7 @@ def split_tibial_cartilage_surface(mesh, mesh_normals, mesh_centroids):
 
     inner_face_list = np.where(inner_outer_label_list == -1)[0]
     outer_face_list = np.where(inner_outer_label_list == 1)[0]
-
-    inner_mesh = get_vtk_sub_mesh(mesh, inner_face_list)
-    outer_mesh = get_vtk_sub_mesh(mesh, outer_face_list)
-
-    return inner_mesh, outer_mesh, inner_face_list, outer_face_list
+    return inner_face_list, outer_face_list
 
 
 # Clusters the feature vectors and segments the mesh
@@ -276,6 +274,16 @@ def cluster_and_segment(mesh_centroids_normalized, face_normal_value, dot_output
 
 # For splitting the Femoral cartilage
 def split_femoral_cartilage_surface(mesh, face_normal, face_centroid, num_divisions=3):
+    inner_face_list, outer_face_list = femoral_face_lists(mesh, face_normal, face_centroid, num_divisions)
+
+    inner_mesh = get_vtk_sub_mesh(mesh, inner_face_list)
+    outer_mesh = get_vtk_sub_mesh(mesh, outer_face_list)
+
+    return inner_mesh, outer_mesh, inner_face_list, outer_face_list
+
+
+# Classify the faces of the Femoral cartilage into inner (bone side) and outer
+def femoral_face_lists(mesh, face_normal, face_centroid, num_divisions=3):
     mesh_centroids_normalized = (face_centroid - np.mean(face_centroid, axis=0)) / (
         np.max(face_centroid, axis=0) - np.min(face_centroid, axis=0)
     )
@@ -305,6 +313,8 @@ def split_femoral_cartilage_surface(mesh, face_normal, face_centroid, num_divisi
         lower_y = min_y + step_value * i
         upper_y = lower_y + step_value
         current_indices = np.where((y_coord >= lower_y) & (y_coord < upper_y))[0]
+        if len(current_indices) < 2:  # e.g. cartilage missing in the middle; two clusters need two faces
+            continue
 
         mesh_centroids_normalized_extracted = mesh_centroids_normalized[current_indices]
         face_normal_value_extracted = face_normal[current_indices]
@@ -322,11 +332,7 @@ def split_femoral_cartilage_surface(mesh, face_normal, face_centroid, num_divisi
 
     inner_face_list = np.where(inner_outer_label_list == -1)[0]
     outer_face_list = np.where(inner_outer_label_list == 1)[0]
-
-    inner_mesh = get_vtk_sub_mesh(mesh, inner_face_list)
-    outer_mesh = get_vtk_sub_mesh(mesh, outer_face_list)
-
-    return inner_mesh, outer_mesh, inner_face_list, outer_face_list
+    return inner_face_list, outer_face_list
 
 
 # For smoothing the input mesh. Change number of iterations as per usecase.
@@ -374,51 +380,113 @@ def get_mesh(itk_image, num_iterations=150):
     mesh = smooth_mesh(mesh, num_iterations=num_iterations)
     return mesh
 
+def marching_cubes_mesh(image: itk.Image, level=0.5) -> vtk.vtkPolyData:
+    """
+    The iso-surface of the image at level, by marching cubes, in physical space, with its faces facing out (as
+    cuberille's do; splitting the cartilage into inner and outer surfaces relies on it).
+    """
+    import skimage.measure
+
+    array = np.asarray(itk.array_view_from_image(image), dtype=np.float32)  # z, y, x
+    verts, faces, _, _ = skimage.measure.marching_cubes(array, level=level)
+    direction = itk.array_from_matrix(image.GetDirection())
+    points = np.asarray(image.GetOrigin()) + (verts[:, ::-1] * np.asarray(image.GetSpacing())) @ direction.T
+    a, b, c = points[faces[:, 0]], points[faces[:, 1]], points[faces[:, 2]]
+    if np.einsum("ij,ij->i", a, np.cross(b, c)).sum() < 0:  # negative signed volume: the faces face in
+        faces = faces[:, ::-1]
+    cells = vtk.vtkCellArray()
+    cells.SetData(ns.numpy_to_vtk(np.arange(0, 3 * len(faces) + 1, 3, dtype=np.int64), deep=True),
+                  ns.numpy_to_vtk(faces.astype(np.int64).ravel(), deep=True))
+    vtk_points = vtk.vtkPoints()
+    vtk_points.SetData(ns.numpy_to_vtk(points, deep=True))
+    mesh = vtk.vtkPolyData()
+    mesh.SetPoints(vtk_points)
+    mesh.SetPolys(cells)
+    return mesh
+
+
 # To obtain mesh from itk image probability map
-def get_mesh_from_probability_map(image: itk.Image) -> itk.Mesh:
+def get_mesh_from_probability_map(image: itk.Image, iso_surface_value=0.5,
+                                  project_vertex_surface_distance_threshold=0.05) -> itk.Mesh:
     mesh = itk.cuberille_image_to_mesh_filter(image,
                                               generate_triangle_faces=True,
-                                              iso_surface_value=0.5,
+                                              iso_surface_value=iso_surface_value,
                                               project_vertices_to_iso_surface=True,
-                                              project_vertex_surface_distance_threshold=0.05)
+                                              project_vertex_surface_distance_threshold=project_vertex_surface_distance_threshold)
     return mesh
+
+
+def transform_mesh(mesh, transform):
+    """
+    Transform the input mesh using the provided transform, keeping its first point data array (the thickness).
+
+    :param mesh: input vtkPolyData
+    :param transform: The modelling transform to use (the inverse of image resampling transform)
+    :return: transformed mesh
+    """
+    itk_mesh = get_itk_mesh(mesh)
+    t_mesh = itk.transform_mesh_filter(itk_mesh, transform=transform)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, 'transformed.vtk')
+        itk.meshwrite(t_mesh, path, compression=True)
+        transformed_mesh = read_vtk_mesh(path)
+    transformed_mesh.GetPointData().AddArray(mesh.GetPointData().GetArray(0))  # transfer thickness
+    return transformed_mesh
 
 
 # To obtain inner and outer mesh splits given the mesh type
 def split_mesh(mesh, mesh_type="FC"):
+    inner_face_list, outer_face_list = split_mesh_face_lists(mesh, mesh_type)
+    inner_mesh = get_vtk_sub_mesh(mesh, inner_face_list)
+    outer_mesh = get_vtk_sub_mesh(mesh, outer_face_list)
+    return inner_mesh, outer_mesh
+
+
+# Indices of the inner and outer faces of the mesh, given the mesh type
+def split_mesh_face_lists(mesh, mesh_type="FC"):
     # Obtain the cell normals and centroids to be used for splittig the cartilage
     itk_mesh = get_itk_mesh(mesh)
     mesh_cell_normals = get_cell_normals(itk_mesh)
     mesh_cell_centroids = get_cell_centroid(itk_mesh)
 
-    # Split the mesh
     if mesh_type == "FC":
-        (
-            inner_mesh,
-            outer_mesh,
-            inner_face_list,
-            outer_face_list,
-        ) = split_femoral_cartilage_surface(
-            mesh, mesh_cell_normals, mesh_cell_centroids
-        )
+        return femoral_face_lists(mesh, mesh_cell_normals, mesh_cell_centroids)
     else:
-        (
-            inner_mesh,
-            outer_mesh,
-            inner_face_list,
-            outer_face_list,
-        ) = split_tibial_cartilage_surface(mesh, mesh_cell_normals, mesh_cell_centroids)
-
-    return inner_mesh, outer_mesh
+        return tibial_face_lists(mesh_cell_normals, mesh_cell_centroids)
 
 
-# Obtain the thickness of the input itk_image by creating a mesh and splitting it.
+# Split the cartilage surface (in atlas space) into inner and outer meshes.
 def get_split_mesh(vtk_mesh, atlas_mesh, mesh_type="FC", num_iterations=150, distance_threshold_mm=10.0):
     """
-    Takes the probability map obtained from the segmentation algorithm as an itk image.
-    Constructs a VTK mesh from it and returns the thickness between the inner and outer splitted mesh.
+    Removes small islands far from atlas_mesh, smooths the rest, and splits it into inner and outer surfaces.
     Takes as argument the type of mesh 'FC' or 'TC'.
-    atlas_mesh is used for island filtering - we keep islands close to it
+    Returns the inner and outer meshes, made from the smoothed mesh.
+    """
+    mesh = filter_islands_and_smooth(vtk_mesh, atlas_mesh, mesh_type, num_iterations, distance_threshold_mm)
+    return split_mesh(mesh, mesh_type)
+
+
+def get_split_cell_ids(vtk_mesh, atlas_mesh, mesh_type="FC", num_iterations=150, distance_threshold_mm=10.0):
+    """
+    Like get_split_mesh, but returns the ids of the inner and outer cells of vtk_mesh itself.
+    vtk_mesh can then be cut with get_vtk_sub_mesh, or a mesh with the same cells, e.g. one in another space.
+    """
+    tagged = vtk.vtkPolyData()
+    tagged.ShallowCopy(vtk_mesh)
+    cell_ids = ns.numpy_to_vtk(np.arange(vtk_mesh.GetNumberOfCells(), dtype=np.int64), deep=True)
+    cell_ids.SetName("original_cell_id")
+    tagged.GetCellData().AddArray(cell_ids)  # island filtering and smoothing pass cell data through
+
+    mesh = filter_islands_and_smooth(tagged, atlas_mesh, mesh_type, num_iterations, distance_threshold_mm)
+    inner_face_list, outer_face_list = split_mesh_face_lists(mesh, mesh_type)
+    original_ids = ns.vtk_to_numpy(mesh.GetCellData().GetArray("original_cell_id"))
+    return original_ids[inner_face_list], original_ids[outer_face_list]
+
+
+def filter_islands_and_smooth(vtk_mesh, atlas_mesh, mesh_type="FC", num_iterations=150, distance_threshold_mm=10.0):
+    """
+    Keeps the large islands (at least 1 for FC and 2 for TC), and the smaller ones close to atlas_mesh,
+    then smooths the result.
     """
     # Keep the largest 1 (FC) or 2 (TC) regions
     connect = vtk.vtkPolyDataConnectivityFilter()
@@ -439,7 +507,7 @@ def get_split_mesh(vtk_mesh, atlas_mesh, mesh_type="FC", num_iterations=150, dis
         indices_to_keep.append(sorted_indices[region_iterator])
         region_iterator += 1
 
-    if mesh_type == "TC" and region_iterator < 2:
+    if mesh_type == "TC" and region_iterator < 2 and len(sorted_indices) > 1:  # the tibial cartilage can be one piece
         indices_to_keep.append(sorted_indices[1])  # Second largest region
         region_iterator += 1
 
@@ -468,12 +536,7 @@ def get_split_mesh(vtk_mesh, atlas_mesh, mesh_type="FC", num_iterations=150, dis
     cc = connect.GetOutput()
 
     # Smooth extracted mesh
-    mesh = smooth_mesh(cc, num_iterations=num_iterations)
-
-    # Split the mesh into inner and outer
-    inner_mesh, outer_mesh = split_mesh(mesh, mesh_type)
-
-    return inner_mesh, outer_mesh
+    return smooth_mesh(cc, num_iterations=num_iterations)
 
 
 # Map the attributes from the source mesh to target mesh (atlas mesh)

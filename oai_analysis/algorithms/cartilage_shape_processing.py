@@ -1,11 +1,15 @@
+import io
 import os
-import pathlib
 
 import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
 import numpy as np
 import vtk
 from scipy.interpolate import griddata
 from vtk.util.numpy_support import vtk_to_numpy
+
+from oai_analysis.algorithms import mesh_processing as mp
+from oai_analysis.atlas import Atlas
 
 
 def __generate_mask(vertice, mask, interx, intery, startx, starty):
@@ -21,18 +25,15 @@ def __generate_mask(vertice, mask, interx, intery, startx, starty):
     return mask
 
 
-def __map_thickness_to_2D_projection(embedded, thickness, ninter=100, min_thickness=-1., fpth_np=None, fpth_png=None,
-                                     name=''):
+def thickness_grid(embedded, thickness, ninter=100, min_thickness=-1.):
     """
+    Interpolate per-vertex thickness onto a regular grid over the 2D embedding of the atlas mesh.
 
     :param embedded: numpy array, 2d embedded atlas mesh
     :param thickness: numpy array, thickness
     :param ninter: mask resolution
     :param min_thickness: the threshold on minumum of thickness
-    :param fpth_np: saving path of numpy array of 2d thickness map
-    :param fpth_png: saving path of 2d project image
-    :param name: projection name
-    :return:
+    :return: the grid (NaN outside the mesh) and its extent (xmin, xmax, ymin, ymax)
     """
 
     xmin, xmax, ymin, ymax = min(embedded[:, 0]), max(embedded[:, 0]), min(embedded[:, 1]), max(embedded[:, 1])
@@ -52,20 +53,57 @@ def __map_thickness_to_2D_projection(embedded, thickness, ninter=100, min_thickn
     zi = griddata((x, y), z, (xi, yi), method='linear')
     # zi[mask] = 100
     zi[mask] = np.nan
+    extent = (xmin - interx * 5, xmax + interx * 5, ymin - intery * 5, ymax + intery * 5)
+    return zi, extent
+
+
+def _draw_thickness_grid(axes, zi, extent, name):
+    image = axes.imshow(np.flipud(zi), extent=extent)
+    axes.axis('equal')
+    axes.axis('off')
+    axes.figure.colorbar(image, ax=axes).ax.tick_params(labelsize=10)
+    axes.set_title(name, {'size': 10})
+
+
+def __plot_thickness_grid(zi, extent, name):
+    _draw_thickness_grid(plt.gca(), zi, extent, name)
+
+
+def thickness_grid_png(zi, extent, name=''):
+    """
+    Render the thickness grid as a PNG image, returned as bytes.
+    It uses no pyplot, so no GUI toolkit objects are created (Tk aborts the process when another thread deletes them).
+    """
+    figure = Figure()
+    _draw_thickness_grid(figure.add_subplot(), zi, extent, name)
+    buffer = io.BytesIO()
+    figure.savefig(buffer, format='png', dpi=300)
+    return buffer.getvalue()
+
+
+def __map_thickness_to_2D_projection(embedded, thickness, ninter=100, min_thickness=-1., fpth_np=None, fpth_png=None,
+                                     name=''):
+    """
+
+    :param embedded: numpy array, 2d embedded atlas mesh
+    :param thickness: numpy array, thickness
+    :param ninter: mask resolution
+    :param min_thickness: the threshold on minumum of thickness
+    :param fpth_np: saving path of numpy array of 2d thickness map
+    :param fpth_png: saving path of 2d project image
+    :param name: projection name
+    :return:
+    """
+    zi, extent = thickness_grid(embedded, thickness, ninter, min_thickness)
 
     # zi now has the thickness, we can write this out as a numpy file
     np.save(file=fpth_np, arr=zi)
 
-    plt.imshow(np.flipud(zi), extent=(xmin - interx * 5, xmax + interx * 5, ymin - intery * 5, ymax + intery * 5))
-    plt.axis('equal')
-    plt.axis('off')
-    plt.colorbar().ax.tick_params(labelsize=10)
-    font = {'size': 10}
-    plt.title(name, font)
     if fpth_png is not None:
-        plt.savefig(fpth_png, dpi=300)
-        plt.close('all')
+        with open(fpth_png, 'wb') as f:
+            f.write(thickness_grid_png(zi, extent, name))
     else:
+        __plot_thickness_grid(zi, extent, name)
         plt.show()
         plt.clf()
 
@@ -75,6 +113,7 @@ def map_thickness_to_2D_projection(atlas_mesh_with_thickness, atlas_2d_map_file=
     """
     Map thickness of a registered mesh to the 2d projection of the atlas mesh
     :param atlas_mesh_with_thickness: atlas mesh which the source mesh was registered to
+    :param atlas_2d_map_file: 2D embedding of the atlas mesh vertices, as a numpy array or a .npy file
     :param map_2d_base_filename: filename to save the 2d contour with mapped thickness (as png) and the raw values as a numpy array
     :param  name: name of the projection
     :param  overwrite: overwrite if the files already exist
@@ -97,7 +136,7 @@ def map_thickness_to_2D_projection(atlas_mesh_with_thickness, atlas_2d_map_file=
     else:
         raise TypeError("atlas mesh is either a file path or a vtkPolyData")
 
-    embedded = np.load(atlas_2d_map_file)
+    embedded = atlas_2d_map_file if isinstance(atlas_2d_map_file, np.ndarray) else np.load(atlas_2d_map_file)
     # thickness = atlas_mesh_with_thickness.GetPointData().GetScalars()  # equivalent to below
     thickness_vtk = atlas_mesh_with_thickness.GetPointData().GetArray(0)
     thickness = vtk_to_numpy(thickness_vtk)
@@ -107,7 +146,7 @@ def map_thickness_to_2D_projection(atlas_mesh_with_thickness, atlas_2d_map_file=
                                      fpth_png=map_2d_file_png, name=name)
 
 
-def thickness_3d_to_2d(mapped_mesh, mesh_type: str, output_filename):
-    ATLAS_DIR = pathlib.Path(__file__).parent / "data" / "atlases" / "atlas_60_LEFT_baseline_NMI"
-    map_thickness_to_2D_projection(mapped_mesh, ATLAS_DIR / f"{mesh_type}_inner_embedded.npy", output_filename,
+def thickness_3d_to_2d(mapped_mesh, mesh_type: str, output_filename, atlas=None):
+    atlas = atlas or Atlas.default()
+    map_thickness_to_2D_projection(mapped_mesh, atlas.embedding_2d[mesh_type], output_filename,
                                    name=f'{mesh_type}_2D_map', overwrite=True)

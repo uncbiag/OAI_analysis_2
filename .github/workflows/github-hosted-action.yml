@@ -5,20 +5,25 @@ on: [push, pull_request]
 jobs:
   build-linux:
     runs-on: ubuntu-latest
-    strategy:
-      max-parallel: 5
+    timeout-minutes: 90
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
 
     - name: Set up Python 3.11
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7
       with:
         python-version: 3.11
+        cache: pip
     - name: Install dependencies
       run: |
-        pip install -e .
-        pip install pytest
+        pip install torch --index-url https://download.pytorch.org/whl/cpu
+        pip install -e ".[dev]"
+    - name: Cache network weights and test data
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/oai-analysis
+        key: oai-analysis-data-${{ hashFiles('oai_analysis/data.py') }}
     - name: Test with pytest
       run: |
-        pytest
+        pytest --durations=10

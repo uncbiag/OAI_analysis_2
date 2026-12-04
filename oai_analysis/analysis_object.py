@@ -1,49 +1,35 @@
-import itk
-import torch
-import oai_analysis.segmentation.segmenter
-import oai_analysis.registration
-from oai_analysis.data import atlases_dir, models_dir
+import warnings
 
-import os
+import oai_analysis.registration
+from oai_analysis.atlas import Atlas
+from oai_analysis.pipeline import default_device
+from oai_analysis.stages.segmentation import UNetSegmenter
+
 
 class AnalysisObject:
+    """Deprecated: use OAPipeline, or the stages in oai_analysis.stages directly."""
+
     def __init__(self):
-        if torch.cuda.is_available():
-            self.device = "cuda"
-        else:
-            print("WARNING: CUDA NOT AVAILABLE, FALLING BACK TO CPU")
-            self.device = "cpu"
+        warnings.warn("AnalysisObject is deprecated; use OAPipeline or oai_analysis.stages instead",
+                      DeprecationWarning, stacklevel=2)
+        self.device = default_device()
+        self.segmenter = UNetSegmenter()
+        self.segmenter.setup(self.device)
 
-        ## Initialize segmenter
-        segmenter_config = dict(
-            ckpoint_path=str(models_dir() / "segmentation_model.pth.tar"),
-            training_config_file=str(models_dir() / "segmentation_train_config.pth.tar"),
-            device=self.device,
-            batch_size=4,
-            overlap_size=(16, 16, 8),
-            output_prob=True,
-            output_itk=True,
-        )
-        self.segmenter = oai_analysis.segmentation.segmenter.Segmenter3DInPatchClassWise(
-            mode="pred", config=segmenter_config
-        )
+        # The GradICON knee registerer is only created when register() is called:
+        # the pipeline registers with uniGradICON instead.
+        self.registerer = None
 
-        ## Initialize registerer
-        #self.registerer = oai_analysis.registration.AVSM_Registration(
-        #    from oai_analysis.test_data import data_dir
-        #    ckpoint_path = data_dir() / "pre_trained_registration_model"
-        #    config_path = data_dir() / "avsm_settings"
-        #
-
-        self.registerer = oai_analysis.registration.ICON_Registration()
-
-        ## Load Atlas
-        self.atlas_image = itk.imread(atlases_dir() / "atlas_60_LEFT_baseline_NMI" / "atlas_image.nii.gz")
+    @property
+    def atlas_image(self):
+        return Atlas.default().image
 
     def segment(self, preprocessed_image):
-        FC_probmap, TC_probmap = self.segmenter.segment(preprocessed_image, if_output_prob_map=True, if_output_itk=True)
-        return (FC_probmap, TC_probmap)
+        probability = self.segmenter.run(preprocessed_image)
+        return (probability["FC"], probability["TC"])
 
     def register(self, preprocessed_image):
+        if self.registerer is None:
+            self.registerer = oai_analysis.registration.ICON_Registration()
         registration = self.registerer.register(preprocessed_image, self.atlas_image)
         return registration
