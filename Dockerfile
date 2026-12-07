@@ -22,9 +22,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # The CUDA build of PyTorch; its wheels carry the CUDA libraries, so the host only needs the NVIDIA driver.
-# cu128 runs on drivers 570 and newer and supports GPUs up to the RTX 50 series.
-ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128
-RUN pip install torch --index-url ${TORCH_INDEX_URL}
+# cu132 runs on drivers 580 and newer and supports GPUs up to the RTX 50 series. torchvision (for icon_registration)
+# comes from the same index: from PyPI it can need a newer torch, which pip would install over this one.
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cu132
+RUN pip install torch torchvision --index-url ${TORCH_INDEX_URL}
 
 # The dependencies on their own, so a change to the code does not reinstall them
 COPY pyproject.toml /src/
