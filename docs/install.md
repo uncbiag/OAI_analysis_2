@@ -115,19 +115,20 @@ docker build -t oai-analysis:$(git rev-parse --short HEAD) --build-arg VERSION=$
 `--build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu126` picks another CUDA build of PyTorch, for older
 drivers.
 
-The image's command is `oai-analysis`, and its working folder is `/data`. Mount the images and the projects:
+The image's command is `oai-analysis`, and its working folder is `/data`. Mount the images and the projects, and run
+as yourself (`--user`), so the outputs are yours and the container can write to your folders:
 
 ```
-docker run --gpus all -v /data:/data oai-analysis:TAG /data/IMAGE.nii.gz /data/out left
-docker run --gpus all -v /data:/data oai-analysis:TAG init /data/oai_projects/pilot --manifest /data/manifest.csv --data-root /data/OAI
-docker run --gpus all -v /data:/data oai-analysis:TAG run /data/oai_projects/pilot
+docker run --gpus all --user $(id -u):$(id -g) -v /data:/data oai-analysis:TAG /data/IMAGE.nii.gz /data/out left
+docker run --gpus all --user $(id -u):$(id -g) -v /data:/data oai-analysis:TAG init /data/oai_projects/pilot --manifest /data/manifest.csv --data-root /data/OAI
+docker run --gpus all --user $(id -u):$(id -g) -v /data:/data oai-analysis:TAG run /data/oai_projects/pilot
 ```
 
 Each step's `provenance.json` then names the image and the git commit it was built from. An image cannot know its
 own digest, so pass it in to have it recorded too:
 
 ```
-docker run --gpus all -e OAI_ANALYSIS_IMAGE_DIGEST=$(docker inspect --format "{{.Id}}" oai-analysis:TAG) -v /data:/data oai-analysis:TAG run /data/oai_projects/pilot
+docker run --gpus all --user $(id -u):$(id -g) -e OAI_ANALYSIS_IMAGE_DIGEST=$(docker inspect --format "{{.Id}}" oai-analysis:TAG) -v /data:/data oai-analysis:TAG run /data/oai_projects/pilot
 ```
 
 On clusters that run Apptainer (Singularity) rather than Docker, convert the image with

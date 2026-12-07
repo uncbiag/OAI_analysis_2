@@ -11,7 +11,8 @@ from oai_analysis.stages import CaseInfo
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='oai-analysis', description='OAI Analysis CLI',
-                                     epilog='Other commands: oai-analysis config dump')
+                                     epilog='Other commands: oai-analysis config dump | init | run | status '
+                                            '(add --help to any of them)')
     parser.add_argument('input_path', type=str, help='Path to image file or directory containing DICOM series')
     parser.add_argument('output_dir', type=str, help='Directory to make output files')
     parser.add_argument('laterality', type=str, help='Knee: left or right')
