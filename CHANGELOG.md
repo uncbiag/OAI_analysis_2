@@ -44,8 +44,8 @@ previous version (`f198a2f`).
   on a run over all 47,857 OAI knee images. On 457 of its cases graded visually from their pictures (by AI agents;
   a sample weighted towards cases near the thresholds), 85% of the problems are flagged with 4.5% false alarms.
   `needs_review.csv` lists the flagged cases, worst first. A real problem ranks above a good case 89% of the time.
-  With N4, 45,782 cases succeed, 2,064 (4.3%) need review, and 11 fail: 6 crashed in the thickness step (fixed
-  since), 3 have no cartilage found, and 2 are DICOM series whose slices cannot be put in order.
+  With N4, 45,782 cases succeed, 2,070 (4.3%) need review, and 5 fail: 3 have no cartilage found, and 2 are DICOM
+  series whose slices cannot be put in order.
 - **Each case has pictures to look at**: the cartilage found on an MRI slice, and the thickness maps on a fixed
   0–5 mm colour scale.
 - **Results come much faster**: about 1 minute per case instead of 4.5 on the same GPU (RTX 5060 Ti), mainly because
