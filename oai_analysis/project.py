@@ -753,8 +753,11 @@ class _CaseRunner:
         self.failed = False
         heartbeat.add(case_id, self.folder / "running.json")
 
-    def needs(self, step) -> bool:
-        """Whether the step has to run. Call it for every step, in order; it remembers the steps that are done."""
+    def needs(self, step, recheck=True) -> bool:
+        """
+        Whether the step has to run. Call it for every step, in order; it remembers the steps that are done.
+        recheck=False leaves outdated checks for later.
+        """
         if self.failed:
             return False
         record = _read_json(self.folder / step.folder / "provenance.json")
@@ -762,10 +765,31 @@ class _CaseRunner:
         if (step.name not in self.rerun and record is not None and record["status"] == "complete"
                 and inputs is not None and provenance.fingerprint(step.stage, inputs) == record["fingerprint"]):
             self.records[step.name] = record
-            if not _checked_now(step, record):
+            if recheck and not _checked_now(step, record):
                 self._recheck(step, record)
             return False
         return True
+
+    def remake_deleted(self, later):
+        """
+        Make again the deleted outputs (see retention) that the later steps will read. In a parallel run they run
+        in another process, which may not have set up the stages that made them, e.g. the networks.
+        """
+        wanted = [name for step in later if self.needs(step, recheck=False) for name in step.inputs]
+        later_names, seen = {step.name for step in later}, set()
+        while wanted and not self.failed:
+            name = wanted.pop()
+            if name in seen or name not in self.records or self._saved(name):
+                continue
+            seen.add(name)
+            if name in later_names:  # done, but deleted: when it runs again, it reads its own inputs
+                wanted.extend(self.steps[name].inputs)
+            else:
+                self.run_step(self.steps[name])
+
+    def _saved(self, name) -> bool:
+        step = self.steps[name]
+        return all((self.folder / step.folder / o["path"]).is_file() for o in self.records[name]["outputs"].values())
 
     def _recheck(self, step, record):
         """
@@ -834,8 +858,8 @@ class _CaseRunner:
         if name in self.loaded:
             return True
         step = self.steps[name]
-        files = {out: self.folder / step.folder / o["path"] for out, o in self.records[name]["outputs"].items()}
-        if all(path.is_file() for path in files.values()):
+        if self._saved(name):
+            files = {out: self.folder / step.folder / o["path"] for out, o in self.records[name]["outputs"].items()}
             self.pipeline.load_step(step, self.result, files)
             self.loaded.add(name)
             return True
