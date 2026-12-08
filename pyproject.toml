@@ -52,6 +52,7 @@ dev = [
   "pytest",
   "coverage[toml]>=6.5",
   "ipywidgets",  # in notebooks, tqdm (imported by pooch) warns "IProgress not found" without it
+  "nbmake",  # pytest --nbmake notebooks
 ]
 
 [project.scripts]
