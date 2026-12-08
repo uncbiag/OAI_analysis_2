@@ -18,7 +18,7 @@ jobs:
         python-version: 3.11
     - name: Install dependencies
       run: |
-        pip install torch --index-url https://download.pytorch.org/whl/cu128
+        pip install torch torchvision --index-url https://download.pytorch.org/whl/cu132
         pip install -e ".[dev]"
     - name: Test with pytest
       run: |
@@ -43,7 +43,7 @@ jobs:
         python-version: 3.11
     - name: Install dependencies
       run: |
-        pip install torch --index-url https://download.pytorch.org/whl/cu128
+        pip install torch torchvision --index-url https://download.pytorch.org/whl/cu132
         pip install -e ".[dev]"
     - name: Run the benchmark cases and compare with the reference
       # back_mapping: transform is the f198a2f pipeline's; the default (cell_ids) intentionally differs from it

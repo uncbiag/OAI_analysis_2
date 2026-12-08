@@ -13,14 +13,15 @@ source oai-env/bin/activate     # Linux
 
 ## 2. PyTorch
 
-Install PyTorch **before** the package, choosing the build for your CUDA version on
-https://pytorch.org/get-started/locally/. For example, for CUDA 12.8:
+Install PyTorch and torchvision **before** the package, both from the index for your CUDA version (see
+https://pytorch.org/get-started/locally/). For example, for CUDA 13.2 (NVIDIA driver 580 or newer):
 
 ```
-pip install torch --index-url https://download.pytorch.org/whl/cu128
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu132
 ```
 
-Otherwise pip installs a default build, which on Windows has no CUDA support. Check with:
+Otherwise pip installs a default build, which on Windows has no CUDA support. torchvision matters too: from PyPI it
+can need a newer torch than the CUDA index has, and pip then replaces the CUDA build with one from PyPI. Check with:
 
 ```
 python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
@@ -102,7 +103,7 @@ works end to end.
 ## Docker
 
 The `Dockerfile` builds an image with CUDA PyTorch, the package, the ITK 5 modules and the network weights, so it
-runs without internet access. The host needs the NVIDIA driver (570 or newer for the default CUDA 12.8 build) and
+runs without internet access. The host needs the NVIDIA driver (580 or newer for the default CUDA 13.2 build) and
 the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/) for `--gpus`.
 
 Build it from the repository root. The build has no `.git`, so it is given the version and the commit:
@@ -112,22 +113,23 @@ pip install setuptools-scm
 docker build -t oai-analysis:$(git rev-parse --short HEAD) --build-arg VERSION=$(python -m setuptools_scm) --build-arg GIT_COMMIT=$(git rev-parse HEAD) .
 ```
 
-`--build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu126` picks another CUDA build of PyTorch, for older
+`--build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128` picks another CUDA build of PyTorch, for older
 drivers.
 
-The image's command is `oai-analysis`, and its working folder is `/data`. Mount the images and the projects:
+The image's command is `oai-analysis`, and its working folder is `/data`. Mount the images and the projects, and run
+as yourself (`--user`), so the outputs are yours and the container can write to your folders:
 
 ```
-docker run --gpus all -v /data:/data oai-analysis:TAG /data/IMAGE.nii.gz /data/out left
-docker run --gpus all -v /data:/data oai-analysis:TAG init /data/oai_projects/pilot --manifest /data/manifest.csv --data-root /data/OAI
-docker run --gpus all -v /data:/data oai-analysis:TAG run /data/oai_projects/pilot
+docker run --gpus all --user $(id -u):$(id -g) -v /data:/data oai-analysis:TAG /data/IMAGE.nii.gz /data/out left
+docker run --gpus all --user $(id -u):$(id -g) -v /data:/data oai-analysis:TAG init /data/oai_projects/pilot --manifest /data/manifest.csv --data-root /data/OAI
+docker run --gpus all --user $(id -u):$(id -g) -v /data:/data oai-analysis:TAG run /data/oai_projects/pilot
 ```
 
 Each step's `provenance.json` then names the image and the git commit it was built from. An image cannot know its
 own digest, so pass it in to have it recorded too:
 
 ```
-docker run --gpus all -e OAI_ANALYSIS_IMAGE_DIGEST=$(docker inspect --format "{{.Id}}" oai-analysis:TAG) -v /data:/data oai-analysis:TAG run /data/oai_projects/pilot
+docker run --gpus all --user $(id -u):$(id -g) -e OAI_ANALYSIS_IMAGE_DIGEST=$(docker inspect --format "{{.Id}}" oai-analysis:TAG) -v /data:/data oai-analysis:TAG run /data/oai_projects/pilot
 ```
 
 On clusters that run Apptainer (Singularity) rather than Docker, convert the image with

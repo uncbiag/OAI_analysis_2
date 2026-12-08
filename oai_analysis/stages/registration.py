@@ -32,7 +32,7 @@ class UniGradICONRegisterer(Registerer):
 
     def run(self, moving: itk.Image, fixed: itk.Image) -> RegistrationResult:
         phi_AB, phi_BA = itk_wrapper.register_pair(self._model, moving.astype(itk.D), fixed.astype(itk.D),
-                                                   finetune_steps=self.finetune_steps)
+                                                   finetune_steps=self.finetune_steps or None)
         return RegistrationResult(phi_AB, phi_BA)
 
     def measure(self, case: CaseArtifacts) -> dict:
