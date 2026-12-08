@@ -374,6 +374,8 @@ class Project:
         """Run the cases in worker processes (see parallel.py), or with workers=0 in this process, one by one."""
         from oai_analysis import parallel
 
+        if not case_ids:
+            return
         pipeline.device = check_device(pipeline.device)
         rerun = _steps_from(pipeline, from_step) if from_step is not None else set()
         heartbeat = _Heartbeat(log.progress, run_id)

@@ -344,6 +344,8 @@ def test_parallel_run(project):
     result = project.run(pipeline=make_pipeline(), workers=2, echo=lambda text: None)  # fixed: resumes
     assert [s.status for s in result] == ["Succeeded", "Succeeded"]
     assert provenance_of(project, "1_00M_LEFT", "04_mesh")["started"] == record["started"]
+    result = project.run(pipeline=make_pipeline(), workers=2, echo=lambda text: None)  # nothing to do
+    assert [s.status for s in result] == ["Succeeded", "Succeeded"]
 
 
 def test_parts_and_resources(monkeypatch):
