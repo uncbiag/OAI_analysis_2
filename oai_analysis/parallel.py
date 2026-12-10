@@ -199,6 +199,8 @@ def _run_part(case_id, names, checks=True) -> bool:
                 runner.run_step(step)
         if last == len(steps) - 1:
             runner.finish()
+        else:
+            runner.remake_deleted(steps[last + 1:])
         return not runner.failed
     except Exception:
         print(f"Could not process {case_id}:\n{traceback.format_exc()}", flush=True)

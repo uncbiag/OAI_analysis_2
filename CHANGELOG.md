@@ -5,7 +5,7 @@ Each release has two parts: **What might look different**, in plain language for
 knee images and the bundled test case, compared with `tools/compare_outputs.py` against a reference run of the
 previous version (`f198a2f`).
 
-## Unreleased: Phase 1 refactor
+## 3.0.0 (2026-12-04): Phase 1 refactor
 
 ### What might look different
 

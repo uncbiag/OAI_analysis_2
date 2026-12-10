@@ -344,6 +344,8 @@ def test_parallel_run(project):
     result = project.run(pipeline=make_pipeline(), workers=2, echo=lambda text: None)  # fixed: resumes
     assert [s.status for s in result] == ["Succeeded", "Succeeded"]
     assert provenance_of(project, "1_00M_LEFT", "04_mesh")["started"] == record["started"]
+    result = project.run(pipeline=make_pipeline(), workers=2, echo=lambda text: None)  # nothing to do
+    assert [s.status for s in result] == ["Succeeded", "Succeeded"]
 
 
 def test_parts_and_resources(monkeypatch):
@@ -560,3 +562,34 @@ def test_container_provenance(monkeypatch):
 def test_a_missing_input_is_not_hashed(tmp_path):
     with pytest.raises(FileNotFoundError):
         provenance.sha256_path(tmp_path / "missing")
+
+
+@dataclass
+class SetUpRegisterer(IdentityRegisterer):
+    """Registers only where it was set up, like the networks, which only the GPU processes load."""
+    performance_params: ClassVar[tuple[str, ...]] = ("ready",)
+    ready: bool = False
+
+    def setup(self, device):
+        self.ready = True
+
+    def run(self, moving, fixed):
+        if not self.ready:
+            raise RuntimeError("not set up")
+        return super().run(moving, fixed)
+
+
+def test_parallel_run_remakes_deleted_outputs(tmp_path, project):
+    """A step redone after retention deleted the outputs it reads: they are made again where their stages are set up."""
+    project = Project.create(tmp_path / "default", list(project.cases.values()), {"workers": 0}, data_root=tmp_path)
+    pipeline = make_pipeline()
+    pipeline.registerer = SetUpRegisterer()
+    project.run(pipeline=pipeline, workers=2, echo=lambda text: None)
+    assert not (project.case_folder("1_00M_LEFT") / "03_register" / "phi_AB.h5").exists()  # deleted
+
+    pipeline = make_pipeline(thickness=3.0)
+    pipeline.registerer = SetUpRegisterer()
+    result = project.run(pipeline=pipeline, workers=2, echo=lambda text: None)
+    assert [s.status for s in result] == ["Succeeded", "Succeeded"]
+    mean = np.load(project.case_folder("1_00M_LEFT") / "07_biomarkers/mean_thickness/mean_thickness.npy")
+    np.testing.assert_allclose(mean, [3.0, 3.0])
