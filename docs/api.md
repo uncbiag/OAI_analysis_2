@@ -68,6 +68,9 @@ flagged = project.select(project.status(), needs_review=True)
   `missing`), `note`, `failed_step`, `review` (step → messages), `duration_s`, `finished`.
 - `case_folder(case_id)` is where a case's files are; [projects](projects.md#a-cases-folder) describes them.
 - `index.parquet` has the same information for other programs: `pandas.read_parquet(project.path / "index.parquet")`.
+- `oai_analysis.table.write(project)` writes `knees.parquet`, like `oai-analysis table` (see
+  [projects](projects.md#a-table-for-statistics)); `table.read_nda(path)` reads an NDA table of the OAI, one row per
+  patient, visit and side.
 
 ## Stages
 

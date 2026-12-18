@@ -9,7 +9,7 @@ It is a Python package, `oai-analysis`, with a command line for single images an
 | [Install](install.md) | Setting up Python, PyTorch with CUDA, and the package |
 | [Quick start](quickstart.md) | One image, then a project of many cases |
 | [The pipeline](pipeline.md) | What each step does, in order, and what it writes |
-| [Projects](projects.md) | Project folders, statuses, resuming, provenance, sanity checks, storage |
+| [Projects](projects.md) | Project folders, statuses, resuming, the table for statistics, provenance, sanity checks, storage |
 | [Config reference](config.md) | Every setting and stage parameter (generated from the code) |
 | [Writing a plugin](plugins.md) | Adding your own stage: a biomarker, a segmenter, ... |
 | [Python API](api.md) | The classes to use from Python and notebooks |

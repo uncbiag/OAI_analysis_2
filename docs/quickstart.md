@@ -79,6 +79,7 @@ folder. `index.parquet` has one row per case, for pandas or DuckDB.
 oai-analysis run M:/OAI_projects/pilot --failed                        # retry the cases that failed
 oai-analysis run M:/OAI_projects/pilot --cases 9016304_96M_LEFT --from mesh   # redo one case from a step on
 oai-analysis status M:/OAI_projects/pilot --needs-review --csv flagged.csv    # the flagged cases, as a spreadsheet
+oai-analysis table M:/OAI_projects/pilot     # knees.parquet: a row per knee and visit, with clinical data, for statistics
 ```
 
 To change a setting, edit `project.yaml` (e.g. `registerer: {finetune_steps: 5}`). `status` then shows the affected
