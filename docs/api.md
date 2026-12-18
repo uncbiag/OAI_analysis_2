@@ -80,5 +80,8 @@ those of installed plugins.
 
 - `oai_analysis.atlas.Atlas.default()`: the atlas image, its inner surfaces (`inner_mesh[s]`) and their 2D layouts
   (`embedding_2d[s]`), loaded once.
+- `oai_analysis.regions.thickness_features({"FC": map, "TC": map})`: the thickness of each subregion of a case's 2D
+  maps (see [the pipeline](pipeline.md#7-biomarkers-2d-thickness-maps)); `regions.masks(s)` gives the subregions'
+  pixels.
 - `oai_analysis.data`: the downloaded files. `test_data_dir()` is the bundled test case's folder.
 - `oai_analysis.io.read_image(path)` and `io.write(obj, path)` read and write images, meshes, transforms and arrays.
