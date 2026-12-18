@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pooch
 
-github_release_tag = 'v2.0.0'
+github_release_tag = 'v3.0.0'
 test_data_sha256 = "bfb5d5f17ff0886f5815c79fba119fc4294c35b8f9fcd586a171d9310cd90cdf"
-models_sha256 = "ffd081ba26f9908f17790ecdb8b1d025bff32ccbdced9bf55158166561064458"
+models_sha256 = "2b29285cc0c7ec2d85a74923227477d28bfc966b2cfd6d547c512c77a872332e"
 unigradicon_sha256 = "1fcfa02214540915cad7b768570add2b4247c22c516d75a21e0e8258f50254a6"
 gradicon_knee_sha256 = "8696b2cb072792e75074d7d3ac9975677d6bdc7659fe3901ca20aa42b0b43b99"
 
