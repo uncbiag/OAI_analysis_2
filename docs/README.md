@@ -13,6 +13,7 @@ It is a Python package, `oai-analysis`, with a command line for single images an
 | [Config reference](config.md) | Every setting and stage parameter (generated from the code) |
 | [Writing a plugin](plugins.md) | Adding your own stage: a biomarker, a segmenter, ... |
 | [Python API](api.md) | The classes to use from Python and notebooks |
+| [Notebooks](../notebooks/README.md) | Worked examples, with their outputs: the pipeline, segmentation, thickness, projects |
 | [Handoff guide](handoff.md) | Running the pipeline on new hardware: setup, a pilot batch, known problems |
 | [Reviewer guide](reviewer_guide.md) | For non-engineers: reading `status`, what *Needs Review* means, reporting a case |
 

@@ -27,3 +27,28 @@ jobs:
     - name: Test with pytest
       run: |
         pytest --durations=10
+
+  notebooks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v7
+      with:
+        python-version: 3.11
+        cache: pip
+    - name: Install dependencies
+      run: |
+        pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+        pip install -e ".[dev]"
+    - name: Cache network weights and test data
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/oai-analysis
+        key: oai-analysis-data-${{ hashFiles('oai_analysis/data.py') }}
+    - name: Run the notebooks
+      run: |
+        pytest --nbmake --nbmake-timeout=1800 --durations=10 notebooks
