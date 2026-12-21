@@ -185,6 +185,10 @@ knees = knees.merge(moaks[["patient_id", "visit", "side", "mbmstmc"]], on=["pati
                     how="left")
 ```
 
+`table.read_maps(project, case_ids)` stacks the cases' 2D thickness maps into an array per cartilage, in the cases'
+order, to go with a selection of the table's rows. [StatisticsDemo.ipynb](../notebooks/StatisticsDemo.ipynb) shows
+all of this on the full OAI.
+
 ## When is a step up to date?
 
 Each step's `provenance.json` holds a *fingerprint*: a hash of the stage's name, version and parameters, its network

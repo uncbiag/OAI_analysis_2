@@ -61,6 +61,9 @@ def test_table(project, tmp_path):  # noqa: F811
     assert columns.set_index("column").description["thickness_eMT_miv"] == (
         "Mean thickness of the thinnest 1% of the external medial tibia (Miv, mm)")
 
+    maps = table.read_maps(project, ["2_00M_RIGHT", "1_00M_LEFT"], pipeline)
+    assert maps["TC"].shape == (2, 310, 310) and np.nanmax(maps["TC"]) == 2
+
     assert cli.main(["table", str(project.path), "--source", str(tmp_path / "none")]) is None  # no NDA tables
     assert "sex" not in pd.read_parquet(path)
 

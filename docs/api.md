@@ -70,7 +70,8 @@ flagged = project.select(project.status(), needs_review=True)
 - `index.parquet` has the same information for other programs: `pandas.read_parquet(project.path / "index.parquet")`.
 - `oai_analysis.table.write(project)` writes `knees.parquet`, like `oai-analysis table` (see
   [projects](projects.md#a-table-for-statistics)); `table.read_nda(path)` reads an NDA table of the OAI, one row per
-  patient, visit and side.
+  patient, visit and side; `table.read_maps(project, case_ids)` stacks the cases' 2D thickness maps into an array
+  per cartilage.
 
 ## Stages
 

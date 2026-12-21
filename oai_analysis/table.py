@@ -121,7 +121,7 @@ def write(project, source=None, pipeline=None, echo=print) -> Path:
         echo(f"No NDA tables in {source}: the table has no non-imaging columns" if source else
              "The project has no data_root: the table has no non-imaging columns (give --source)")
 
-    step = next((s for s in pipeline.steps() if s.name == "biomarkers/thickness_map_2d"), None)
+    step = _map_step(pipeline)
     if step is not None:
         # the latest maps, also when outdated: the status column says whether they are up to date
         done = [s.case_id for s in statuses if s.steps.get(step.name) in (DONE, STEP_OUTDATED)]
@@ -131,7 +131,7 @@ def write(project, source=None, pipeline=None, echo=print) -> Path:
             regions.masks(structure, resolution)  # once, before the threads need them
 
         def features(case_id):
-            files = {s: project.case_folder(case_id) / step.folder / f"{s}_thickness.npy" for s in STRUCTURES}
+            files = _map_files(project, step, case_id)
             if not all(f.is_file() for f in files.values()):
                 return {}
             return regions.thickness_features({s: np.load(f) for s, f in files.items()}, resolution)
@@ -149,6 +149,29 @@ def write(project, source=None, pipeline=None, echo=print) -> Path:
         project.path / "knees_columns.csv", index=False)
     echo(f"Wrote {path}: {len(knees)} rows, {knees.shape[1]} columns (described in knees_columns.csv)")
     return path
+
+
+def read_maps(project, case_ids, pipeline=None) -> dict[str, np.ndarray]:
+    """
+    The 2D thickness maps of the cases, stacked in their order: {structure: float32 array shaped (cases, rows,
+    columns)}, all NaN for a case without its map. pipeline replaces the project's, as in Project.run.
+    """
+    step = _map_step(pipeline or project.pipeline())
+    shape = regions.masks("FC", step.stage.grid_resolution)["FC"].shape
+    maps = {s: np.full((len(case_ids), *shape), np.nan, np.float32) for s in STRUCTURES}
+    for i, case_id in enumerate(case_ids):
+        for structure, file in _map_files(project, step, case_id).items():
+            if file.is_file():
+                maps[structure][i] = np.load(file)
+    return maps
+
+
+def _map_step(pipeline):
+    return next((s for s in pipeline.steps() if s.name == "biomarkers/thickness_map_2d"), None)
+
+
+def _map_files(project, step, case_id):
+    return {s: project.case_folder(case_id) / step.folder / f"{s}_thickness.npy" for s in STRUCTURES}
 
 
 def read_nda(path, columns=None) -> pd.DataFrame:
