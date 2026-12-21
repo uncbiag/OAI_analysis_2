@@ -1,12 +1,12 @@
 name: gpu-tests
 
-on:
-  pull_request:
-  push:
-    branches: main
+# Runs only in dzenanz's fork, which has a GPU runner; elsewhere the jobs are skipped instead of waiting for a runner.
+# Every push to any branch of the fork runs it, which covers the branches of pull requests too.
+on: push
 
 jobs:
   test-linux:
+    if: github.repository == 'dzenanz/OAI_analysis_2'
     runs-on: [self-hosted, linux]
     timeout-minutes: 60
 
