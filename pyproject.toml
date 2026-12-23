@@ -41,6 +41,7 @@ dependencies = [
   "scikit-learn>=1.9.1,<2",
   "pyyaml>=6,<7",
   "pyarrow>=17",
+  "pandas>=2.2,<4",
   # to use a local build of ITK 6, which includes the two modules, see docs/install.md
   "itk>=5.4.8",
   "itk-cuberille>=2.7.3",  # a separate package in ITK 5.x

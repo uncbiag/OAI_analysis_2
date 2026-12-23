@@ -12,6 +12,8 @@ M:/OAI_projects/pilot/
   cases.csv             one row per case: case_id, patient_id, month, laterality, input
   index.parquet         one row per case: status, the step that failed, a note, the review flags, ...
   needs_review.csv      the cases that need review, the worst first
+  knees.parquet         written by `oai-analysis table`: a row per knee and visit, for statistics
+  knees_columns.csv     what each column of knees.parquet holds
   runs.jsonl            one line per `oai-analysis run`: when, the command, how many cases, the software versions
   logs/
     2026-10-29T130729.log           everything, including what the stages print
@@ -147,6 +149,45 @@ oai-analysis run /shared/OAI_projects/pilot
 A job that ends (e.g. at its time limit) leaves its unfinished cases to the next `run`, which resumes them; a run on
 another node takes over the cases the ended job was working on once their heartbeat is 5 minutes old. A GPU needs
 about 16 GB for the two networks.
+
+## A table for statistics
+
+`oai-analysis table PROJECT` writes `knees.parquet`, with a row per case, that is per knee and visit:
+- the case: `case_id`, `patient_id`, `month`, `visit` (the OAI's code: V00 baseline, V01 12 months, V03 24
+  months, ...), `side`, `exam_date`;
+- its `status`, and what a Needs Review case's checks flagged (`review`);
+- 33 columns of the OAI's non-imaging data about the knee and visit: sex, age, BMI, cohort, the KL grade, joint
+  space narrowing and width, alignment, WOMAC and KOOS pain and function, knee pain severity, pain medication,
+  depression, physical activity, education, smoking, comorbidity, the FNIH study's group, and knee replacement
+  (`tkr_type`; `tkr_years`: years from this MRI to it);
+- the thickness of each cartilage plate and subregion (see [the pipeline](pipeline.md#7-biomarkers-2d-thickness-maps)):
+  its mean, the mean of its thinnest and thickest 1%, and its denuded percentage, e.g. `thickness_cMT_mean`, for 25
+  regions, and the mean thickness of the medial and lateral femorotibial compartments (`thickness_MFTC_mean`). They
+  are measured in the latest 2D maps, also when outdated: `status` says whether a case is up to date.
+
+`knees_columns.csv` says what each column holds and where it comes from. The non-imaging data come from the OAI
+tables of the NIMH Data Archive, in `DATA_ROOT/OAINonImaging` (or `--source DIR`); without them, the table has the
+rest. They lack some of what the OAI collected: BMI at baseline, KL grades after 12 months, WOMAC at 36 and 72
+months. The table takes 11 to 14 minutes for the 47,857 cases of the full OAI.
+
+With pandas, selecting, following a knee over time, and adding any other column of the NDA tables:
+
+```python
+import pandas as pd
+from oai_analysis.table import read_nda
+
+knees = pd.read_parquet("M:/OAI_projects/pilot/knees.parquet")
+women_in_70s = knees.query("sex == 'F' and 70 <= age < 80 and status == 'Succeeded'")
+first_visit = knees.sort_values("month").groupby(["patient_id", "side"]).thickness_cMT_mean.transform("first")
+knees["cMT_loss"] = first_visit - knees.thickness_cMT_mean   # mm lost since the knee's first visit
+moaks = read_nda("O:/OAI/OAINonImaging/mrisemiquant01.txt")  # one row per patient, visit and side
+knees = knees.merge(moaks[["patient_id", "visit", "side", "mbmstmc"]], on=["patient_id", "visit", "side"],
+                    how="left")
+```
+
+`table.read_maps(project, case_ids)` stacks the cases' 2D thickness maps into an array per cartilage, in the cases'
+order, to go with a selection of the table's rows. [StatisticsDemo.ipynb](../notebooks/StatisticsDemo.ipynb) shows
+all of this on the full OAI.
 
 ## When is a step up to date?
 

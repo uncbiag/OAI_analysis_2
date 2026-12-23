@@ -74,6 +74,14 @@ cartilage is projected onto a plane. The thickness is interpolated onto a 300 ×
 as an array (`FC_thickness.npy`) and a picture (`FC_thickness.png`). Grid points outside the cartilage are NaN
 (about 40% of each map).
 
+**Subregions.** For statistics, `oai_analysis.regions` reduces a case's maps to a hundred numbers: for each
+cartilage plate and subregion, the mean thickness, the mean of its thinnest and thickest 1%, and the percentage of
+its area without cartilage (under 0.1 mm: denuded bone, or a segmentation miss), plus the mean thickness of the
+medial and lateral femorotibial compartments. The regions, their names and the measures follow
+[Eckstein and Wirth (2011)](https://doi.org/10.1155/2011/475684), approximated on the atlas; the module says how.
+
+![The subregions of the 2D maps](../doc_imgs/thickness_regions.png)
+
 Biomarker extractors are a list: further ones can be added in the config or by a plugin.
 
 ## Where the results go

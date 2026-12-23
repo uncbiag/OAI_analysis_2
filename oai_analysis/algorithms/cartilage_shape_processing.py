@@ -25,6 +25,16 @@ def __generate_mask(vertice, mask, interx, intery, startx, starty):
     return mask
 
 
+def grid_points(embedded, ninter=100):
+    """The 2D coordinates of the points of thickness_grid's grid: x and y arrays shaped like the grid."""
+    xmin, xmax, ymin, ymax = min(embedded[:, 0]), max(embedded[:, 0]), min(embedded[:, 1]), max(embedded[:, 1])
+    interx = (xmax - xmin) / ninter
+    intery = (ymax - ymin) / ninter
+    xi = np.arange(xmin - interx * 5, xmax + interx * 5, interx)
+    yi = np.arange(ymin - intery * 5, ymax + intery * 5, intery)
+    return np.meshgrid(xi, yi)
+
+
 def thickness_grid(embedded, thickness, ninter=100, min_thickness=-1.):
     """
     Interpolate per-vertex thickness onto a regular grid over the 2D embedding of the atlas mesh.
@@ -36,14 +46,10 @@ def thickness_grid(embedded, thickness, ninter=100, min_thickness=-1.):
     :return: the grid (NaN outside the mesh) and its extent (xmin, xmax, ymin, ymax)
     """
 
+    xi, yi = grid_points(embedded, ninter)
     xmin, xmax, ymin, ymax = min(embedded[:, 0]), max(embedded[:, 0]), min(embedded[:, 1]), max(embedded[:, 1])
-    rangex = xmax - xmin
-    rangey = ymax - ymin
-    interx = rangex / ninter
-    intery = rangey / ninter
-    xi = np.arange(xmin - interx * 5, xmax + interx * 5, interx)
-    yi = np.arange(ymin - intery * 5, ymax + intery * 5, intery)
-    xi, yi = np.meshgrid(xi, yi)
+    interx = (xmax - xmin) / ninter
+    intery = (ymax - ymin) / ninter
     mask = np.zeros_like(xi) == 0
     mask = __generate_mask(embedded, mask, interx, intery, xi.min(), yi.min())
     x, y = zip(*embedded)

@@ -68,6 +68,10 @@ flagged = project.select(project.status(), needs_review=True)
   `missing`), `note`, `failed_step`, `review` (step → messages), `duration_s`, `finished`.
 - `case_folder(case_id)` is where a case's files are; [projects](projects.md#a-cases-folder) describes them.
 - `index.parquet` has the same information for other programs: `pandas.read_parquet(project.path / "index.parquet")`.
+- `oai_analysis.table.write(project)` writes `knees.parquet`, like `oai-analysis table` (see
+  [projects](projects.md#a-table-for-statistics)); `table.read_nda(path)` reads an NDA table of the OAI, one row per
+  patient, visit and side; `table.read_maps(project, case_ids)` stacks the cases' 2D thickness maps into an array
+  per cartilage.
 
 ## Stages
 
@@ -80,5 +84,8 @@ those of installed plugins.
 
 - `oai_analysis.atlas.Atlas.default()`: the atlas image, its inner surfaces (`inner_mesh[s]`) and their 2D layouts
   (`embedding_2d[s]`), loaded once.
+- `oai_analysis.regions.thickness_features({"FC": map, "TC": map})`: the thickness of each subregion of a case's 2D
+  maps (see [the pipeline](pipeline.md#7-biomarkers-2d-thickness-maps)); `regions.masks(s)` gives the subregions'
+  pixels.
 - `oai_analysis.data`: the downloaded files. `test_data_dir()` is the bundled test case's folder.
 - `oai_analysis.io.read_image(path)` and `io.write(obj, path)` read and write images, meshes, transforms and arrays.
